@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<meta name="theme-color" content="#2f6f6f" />
+<title>闪念胶囊 · 个人信息管家</title>
+<link rel="manifest" href="manifest.json" />
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+<div class="app">
+  <!-- 侧边栏 -->
+  <aside class="sidebar">
+    <div class="logo">
+      <div class="logo-mark">箧</div>
+      <div>
+        <div class="logo-title">个人信息管家</div>
+        <div class="logo-sub">Agent Edition</div>
+      </div>
+    </div>
+    <nav class="nav">
+      <button class="nav-item" id="btnQuickNav"><span class="nav-ico">⚡</span>闪念胶囊</button>
+      <button class="nav-item active" data-view="compose"><span class="nav-ico">✎</span>快速记录</button>
+      <button class="nav-item" data-view="library"><span class="nav-ico">☰</span>全部内容</button>
+      <button class="nav-item" data-view="todos"><span class="nav-ico">☑</span>待办清单</button>
+      <button class="nav-item" data-view="qa"><span class="nav-ico">✦</span>智能问答</button>
+      <button class="nav-item" data-view="digest"><span class="nav-ico">❋</span>阶段总结</button>
+      <button class="nav-item" data-view="settings"><span class="nav-ico">⚙</span>设置</button>
+    </nav>
+    <div class="sidebar-foot" id="sidebarStats"></div>
+  </aside>
+
+  <!-- 主区 -->
+  <main class="main">
+    <!-- 闪念胶囊（快速捕获，独立路由 #/quick） -->
+    <section id="view-quick" class="view">
+      <div class="quick-top">
+        <span class="quick-logo">箧 · 闪念胶囊</span>
+        <a class="quick-full" href="#/app">进入完整管家 →</a>
+      </div>
+      <div class="capsule-card">
+        <textarea id="quickText" placeholder="想到什么，丢进来……"></textarea>
+        <div class="capsule-foot">
+          <button id="btnVoice" class="icon-btn2" title="语音输入">🎙</button>
+          <span id="voiceStatus" class="voice-status"></span>
+          <button id="btnQuickSave" class="btn primary">收进胶囊</button>
+        </div>
+      </div>
+      <div id="recentCaps" class="recent-caps"></div>
+    </section>
+
+    <!-- 快速记录 -->
+    <section id="view-compose" class="view active">
+      <h1 class="view-title">快速记录</h1>
+      <p class="view-hint">想法、资料、待办，随手记进来。保存后 Agent 会自动分类、提炼关键词、写摘要，并把相关内容串起来。</p>
+      <div class="compose-card">
+        <div class="compose-types">
+          <button class="type-chip active" data-type="idea">💡 想法</button>
+          <button class="type-chip" data-type="material">📄 资料</button>
+          <button class="type-chip" data-type="todo">☑ 待办</button>
+        </div>
+        <textarea id="composeText" placeholder="想到什么写什么……&#10;例：记得周五前把《华夏意匠》第九章的批注整理完"></textarea>
+        <div class="compose-foot">
+          <input id="composeTags" placeholder="自选标签（可留空，如：青岛、论文）" />
+          <button id="btnSave" class="btn primary">保存并自动处理</button>
+        </div>
+      </div>
+      <div id="lastProcessed" class="last-processed"></div>
+    </section>
+
+    <!-- 全部内容 -->
+    <section id="view-library" class="view">
+      <h1 class="view-title">全部内容</h1>
+      <div class="toolbar">
+        <input id="searchBox" class="search-input" placeholder="关键词检索：标题、正文、标签、关键词…" />
+        <select id="filterType" class="sel">
+          <option value="">全部类型</option>
+          <option value="idea">💡 想法</option>
+          <option value="material">📄 资料</option>
+          <option value="todo">☑ 待办</option>
+        </select>
+        <select id="filterCategory" class="sel"><option value="">全部分类</option></select>
+        <select id="filterTag" class="sel"><option value="">全部标签</option></select>
+      </div>
+      <div id="noteList" class="note-list"></div>
+      <div id="emptyLibrary" class="empty hidden">还没有记录。去「快速记录」写下第一条吧。</div>
+    </section>
+
+    <!-- 待办清单 -->
+    <section id="view-todos" class="view">
+      <h1 class="view-title">待办清单</h1>
+      <div class="toolbar">
+        <button id="btnOrganize" class="btn">✦ Agent 整理待办</button>
+        <span class="toolbar-hint" id="todoStats"></span>
+      </div>
+      <div id="organizeResult" class="panel hidden"></div>
+      <div id="todoList" class="todo-list"></div>
+      <div id="emptyTodos" class="empty hidden">暂无待办。待办可手动添加，Agent 也会从你的记录里自动提取。</div>
+    </section>
+
+    <!-- 智能问答 -->
+    <section id="view-qa" class="view">
+      <h1 class="view-title">智能问答</h1>
+      <p class="view-hint">基于你已记录的内容回答问题，附内容出处。未接入大模型时以关键词匹配方式作答。</p>
+      <div id="qaHistory" class="qa-history"></div>
+      <div class="qa-inputbar">
+        <input id="qaInput" placeholder="问点什么…… 例：我最近关于青岛的记录有哪些？" />
+        <button id="btnAsk" class="btn primary">提问</button>
+      </div>
+    </section>
+
+    <!-- 阶段总结 -->
+    <section id="view-digest" class="view">
+      <h1 class="view-title">阶段总结</h1>
+      <p class="view-hint">Agent 根据已有内容生成阶段总结与后续行动建议，总结会存入资料库，可被检索和问答引用。</p>
+      <div class="toolbar">
+        <button id="btnDigest" class="btn primary">✦ 生成阶段总结</button>
+        <select id="digestRange" class="sel">
+          <option value="7">近 7 天</option>
+          <option value="30" selected>近 30 天</option>
+          <option value="90">近 90 天</option>
+          <option value="all">全部</option>
+        </select>
+      </div>
+      <div id="digestReports" class="report-list"></div>
+      <div id="emptyDigest" class="empty hidden">还没有阶段总结。</div>
+    </section>
+
+    <!-- 设置 -->
+    <section id="view-settings" class="view">
+      <h1 class="view-title">设置</h1>
+      <div class="settings-card">
+        <h2>大模型接入</h2>
+        <p class="settings-hint">填入 OpenAI 兼容接口即可启用全部智能能力（DeepSeek / 智谱 / Kimi / OpenAI 等）。留空则使用内置规则引擎，分类检索照常可用。</p>
+        <label>接口地址 Base URL</label>
+        <input id="cfgBase" placeholder="https://api.deepseek.com/v1" />
+        <label>API Key</label>
+        <input id="cfgKey" type="password" placeholder="sk-…" />
+        <label>模型名称</label>
+        <input id="cfgModel" placeholder="deepseek-chat" />
+        <div class="preset-row">
+          预设：
+          <button class="preset" data-base="https://api.deepseek.com/v1" data-model="deepseek-chat">DeepSeek</button>
+          <button class="preset" data-base="https://open.bigmodel.cn/api/paas/v4" data-model="glm-4-flash">智谱 GLM</button>
+          <button class="preset" data-base="https://api.moonshot.cn/v1" data-model="moonshot-v1-8k">Kimi</button>
+          <button class="preset" data-base="https://api.openai.com/v1" data-model="gpt-4o-mini">OpenAI</button>
+        </div>
+        <div class="btn-row">
+          <button id="btnSaveCfg" class="btn primary">保存设置</button>
+          <button id="btnTestCfg" class="btn">测试连通</button>
+        </div>
+        <div id="cfgStatus" class="cfg-status"></div>
+      </div>
+      <div class="settings-card">
+        <h2>云同步（打通电脑与手机）</h2>
+        <p class="settings-hint">用你自己的云端空间做中转，数据始终在你手里。推荐 GitHub Gist（浏览器直连可靠）；通用 WebDAV 也可，但部分服务商（如坚果云）不允许浏览器直连。同一设备改动后自动推送；换设备时点「拉取合并」。</p>
+        <label>同步方式</label>
+        <select id="syncProvider" class="sel">
+          <option value="gist">GitHub Gist（推荐）</option>
+          <option value="dav">WebDAV</option>
+        </select>
+        <div id="gistFields">
+          <label>GitHub Token（需 gist 权限）</label>
+          <input id="syncToken" type="password" placeholder="ghp_…" />
+          <label>Gist ID（首次点「创建同步空间」，其他设备填同一个 ID）</label>
+          <input id="syncGistId" placeholder="创建后自动填入" />
+          <div class="btn-row"><button id="btnGistCreate" class="btn">创建同步空间</button></div>
+        </div>
+        <div id="davFields" class="hidden">
+          <label>WebDAV 目录地址</label>
+          <input id="davUrl" placeholder="https://dav.example.com/dav/notes/" />
+          <label>账号</label>
+          <input id="davUser" />
+          <label>密码 / 应用密码</label>
+          <input id="davPass" type="password" />
+        </div>
+        <label style="margin-top:14px"><input type="checkbox" id="syncAuto" checked /> 改动后自动推送（约 3 秒后）</label>
+        <div class="btn-row">
+          <button id="btnSyncSave" class="btn primary">保存同步设置</button>
+          <button id="btnSyncPush" class="btn">推送到云端</button>
+          <button id="btnSyncPull" class="btn">拉取合并</button>
+        </div>
+        <div id="syncStatus" class="cfg-status"></div>
+      </div>
+      <div class="settings-card">
+        <h2>数据管理</h2>
+        <p class="settings-hint">数据保存在本机浏览器数据库中，随应用云端访问。建议定期导出备份。</p>
+        <div class="btn-row">
+          <button id="btnExport" class="btn">导出备份 (JSON)</button>
+          <button id="btnImport" class="btn">导入备份</button>
+          <input id="importFile" type="file" accept=".json" class="hidden" />
+          <button id="btnClear" class="btn danger">清空全部数据</button>
+        </div>
+        <div id="dataStats" class="cfg-status"></div>
+      </div>
+      <div class="settings-card">
+        <h2>各端唤醒方式（无需点开应用）</h2>
+        <div class="guide">
+          <b>📱 安卓</b>：浏览器打开本应用 → 菜单「添加到主屏幕/安装应用」。安装后系统分享菜单会出现「闪念胶囊」——任何 App 里选中内容点「分享」即可直接收录。<br />
+          <b>📱 iPhone</b>：iOS 不支持网页分享入口（系统限制），用「快捷指令」替代：快捷指令 → 新建 → 接收「共享表单」中的文本 → 动作「打开 URL」，URL 填 本应用地址?text=（后接快捷指令的文本变量）。之后分享面板一键收录。<br />
+          <b>💻 Windows</b>：使用「闪念胶囊.ahk」桌面壳（需安装 AutoHotkey v2，脚本放入启动文件夹开机自启）。<b>Alt+Q</b> 唤出胶囊窗口；选中任意文字按 <b>Alt+C</b>，自动收进胶囊——即桌面划词。<br />
+          <b>🎙 语音</b>：胶囊页点麦克风直接说话，边说边转文字（Chrome / Edge / 安卓支持最佳）。<br />
+          <b>🔁 同步</b>：各端连接同一个 Gist（或 WebDAV），换设备时点一次「拉取合并」即可接续。
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- 笔记详情弹窗 -->
+<div id="noteModal" class="modal-mask hidden">
+  <div class="modal">
+    <div class="modal-head">
+      <div class="modal-title" id="modalTitle"></div>
+      <button id="modalClose" class="icon-btn">✕</button>
+    </div>
+    <div class="modal-body" id="modalBody"></div>
+  </div>
+</div>
+
+<div id="toast" class="toast hidden"></div>
+<script src="app.js"></script>
+</body>
+</html>
