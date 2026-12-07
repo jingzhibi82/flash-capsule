@@ -1,0 +1,17 @@
+{
+  "name": "闪念胶囊 · 个人信息管家",
+  "short_name": "闪念胶囊",
+  "description": "随手记录想法、资料、待办，自动分类、总结、关联、问答",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f7f5f0",
+  "theme_color": "#2f6f6f",
+  "share_target": {
+    "action": "./index.html",
+    "method": "GET",
+    "enctype": "application/x-www-form-urlencoded",
+    "params": { "title": "title", "text": "text", "url": "url" }
+  }
+}
