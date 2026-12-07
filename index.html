@@ -132,7 +132,14 @@
       <h1 class="view-title">设置</h1>
       <div class="settings-card">
         <h2>大模型接入</h2>
-        <p class="settings-hint">填入 OpenAI 兼容接口即可启用全部智能能力（DeepSeek / 智谱 / Kimi / OpenAI 等）。留空则使用内置规则引擎，分类检索照常可用。</p>
+        <p class="settings-hint">可以并存多套配置（DeepSeek / 智谱 / Kimi / OpenAI 等），选中哪个就生效，不必重填 Key。全部留空则使用内置规则引擎，分类检索照常可用。</p>
+        <label>当前使用</label>
+        <div class="model-row">
+          <select id="cfgActive" class="sel"></select>
+          <button id="btnDelModel" class="btn danger">删除</button>
+        </div>
+        <label>配置名称（给自己看的，留空则自动命名）</label>
+        <input id="cfgName" placeholder="例如：DeepSeek 主力 / 智谱 免费额度" />
         <label>接口地址 Base URL</label>
         <input id="cfgBase" placeholder="https://api.deepseek.com/v1" />
         <label>API Key</label>
@@ -141,13 +148,14 @@
         <input id="cfgModel" placeholder="deepseek-chat" />
         <div class="preset-row">
           预设：
-          <button class="preset" data-base="https://api.deepseek.com/v1" data-model="deepseek-chat">DeepSeek</button>
-          <button class="preset" data-base="https://open.bigmodel.cn/api/paas/v4" data-model="glm-4-flash">智谱 GLM</button>
-          <button class="preset" data-base="https://api.moonshot.cn/v1" data-model="moonshot-v1-8k">Kimi</button>
-          <button class="preset" data-base="https://api.openai.com/v1" data-model="gpt-4o-mini">OpenAI</button>
+          <button class="preset" data-name="DeepSeek" data-base="https://api.deepseek.com/v1" data-model="deepseek-chat">DeepSeek</button>
+          <button class="preset" data-name="智谱 GLM" data-base="https://open.bigmodel.cn/api/paas/v4" data-model="glm-4-flash">智谱 GLM</button>
+          <button class="preset" data-name="Kimi" data-base="https://api.moonshot.cn/v1" data-model="moonshot-v1-8k">Kimi</button>
+          <button class="preset" data-name="OpenAI" data-base="https://api.openai.com/v1" data-model="gpt-4o-mini">OpenAI</button>
         </div>
         <div class="btn-row">
-          <button id="btnSaveCfg" class="btn primary">保存设置</button>
+          <button id="btnSaveCfg" class="btn primary">保存为新模型</button>
+          <button id="btnUpdateCfg" class="btn">更新当前这套</button>
           <button id="btnTestCfg" class="btn">测试连通</button>
         </div>
         <div id="cfgStatus" class="cfg-status"></div>
