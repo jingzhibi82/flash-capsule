@@ -248,6 +248,10 @@ body.quick-mode .view { max-width: 520px; }
 /* ---- C：图片入库 ---- */
 .note-thumb { display: block; width: 100%; max-height: 180px; object-fit: cover; object-position: center; border-radius: 8px; margin: 8px 0 4px; border: 1px solid #e8e4da; }
 .note-thumb-lg { max-width: 100%; max-height: 420px; border-radius: 8px; border: 1px solid #e8e4da; cursor: zoom-in; display: block; }
+.thumb-wrap { position: relative; }
+.thumb-count { position: absolute; right: 6px; bottom: 12px; background: rgba(0,0,0,.62); color: #fff; font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 999px; pointer-events: none; }
+.detail-imgs { display: flex; flex-wrap: wrap; gap: 8px; }
+.detail-imgs .note-thumb-lg { width: 132px; max-height: 132px; height: 132px; object-fit: cover; }
 
 /* ---- 自主标签 + AI 重处理 ---- */
 .quick-tags { width: 100%; border: none; border-top: 1px dashed #d8d2c4; background: transparent; padding: 8px 4px 2px; font-size: 13px; color: var(--ink-2); outline: none; font-family: inherit; }
