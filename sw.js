@@ -1,5 +1,5 @@
 /* 闪念胶囊 Service Worker：导航请求网络优先、静态资源缓存优先 */
-const CACHE = "pia-v7";
+const CACHE = "pia-v9";
 const ASSETS = ["./", "./index.html", "./style.css", "./app.js", "./manifest.json"];
 
 self.addEventListener("install", e => {
