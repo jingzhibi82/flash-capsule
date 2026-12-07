@@ -41,6 +41,7 @@
       </div>
       <div class="capsule-card">
         <textarea id="quickText" placeholder="想到什么，丢进来……"></textarea>
+        <input id="quickTags" class="quick-tags" placeholder="# 标签（可留空，多个用空格隔开，如：青岛 论文）" />
         <div class="capsule-foot">
           <button id="btnVoice" class="icon-btn2" title="语音输入">🎙</button>
           <button id="btnQuickImg" class="icon-btn2" title="拍照 / 选图入库">📷</button>
@@ -210,6 +211,7 @@
           <button id="btnExport" class="btn">导出备份 (JSON)</button>
           <button id="btnImport" class="btn">导入备份</button>
           <input id="importFile" type="file" accept=".json" class="hidden" />
+          <button id="btnReprocessAll" class="btn">✦ AI 重处理旧记录</button>
           <button id="btnClear" class="btn danger">清空全部数据</button>
         </div>
         <div id="dataStats" class="cfg-status"></div>
