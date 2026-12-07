@@ -101,7 +101,36 @@ function tokenize(text) {
 const SPLIT_CHARS = "的了是在和与及或把被向对着从到于将就很得太更又还再都只然而虽但因此所以并且呢吧啊吗呀嘛之年月日号做";
 const EDGE_RE = new RegExp("^[的了是在和与及或把被向对着从到于将得很也太更又还再就都只然而虽但因此所以并且呢吧啊吗呀嘛之其这个那]|[" + "的了是在和与及或把被向对着从到于将得很也太更又还再就都只然而虽但因此所以并且呢吧啊吗呀嘛之其这个那完做整罢掉]$");
 
+/* 浏览器内置 ICU 真分词（pia-dict.js 提供，与大爆炸共用词典）。
+   有它就别再拿 n-gram 猜词了——真词直接来自词典切分，不会冒出「试大」「炸存」这类碎片。 */
+function icuKeywords(text, topN) {
+  if (!window.PIA_SEGMENT) return null;
+  const STOP = new Set(("的 了 是 在 和 与 及 或 把 被 向 对 着 从 到 于 将 就 很 得 太 更 又 还 再 都 只 而 虽 但 "
+    + "因此 所以 并且 呢 吧 啊 吗 呀 嘛 之 其 这 那 有 没 我 你 他 也 会 能 可 要 说 前 后 里 中 上 下 个 些 "
+    + "我们 你们 他们 什么 这个 那个 因为 但是 如果 已经 还有 一个 一些 这样 那样 之后 之前 里面 一下 一种 "
+    + "时候 现在 记得 值得 需要 可以 应该 可能 关于 对于 通过 以及 其中 这些 那些 一下 罢了").split(/\s+/));
+  const freq = {};
+  for (const t of window.PIA_SEGMENT(text)) {
+    const w = t.text.trim();
+    if (!w || STOP.has(w)) continue;
+    if (/^\d+$/.test(w)) continue;                    // 纯数字（年份、编号）
+    if (/^[\u4e00-\u9fa5]$/.test(w)) continue;        // 单字虚字
+    const low = w.toLowerCase();
+    freq[low] = (freq[low] || 0) + 1;
+  }
+  const words = Object.keys(freq).sort((a, b) => freq[b] - freq[a] || b.length - a.length);
+  const kept = [];
+  for (const w of words) {
+    if (kept.some(k => k.length > w.length && k.includes(w))) continue;
+    kept.push(w);
+    if (kept.length >= topN) break;
+  }
+  return kept;
+}
+
 function extractKeywords(text, topN = 6) {
+  const icu = icuKeywords(text, topN);
+  if (icu) return icu;   // 无 ICU 的老浏览器才走下面的 gram 规则兜底
   const freq = {};
   // 英文/数字词：整词统计
   (text.toLowerCase().match(/[a-z0-9_+#.\-]{2,}/g) || []).forEach(w => {
@@ -1230,9 +1259,20 @@ document.addEventListener("drop", e => {
   captureImageFile(fs[0], { hint: "拖入", after: () => switchView("library") });
 });
 
-/* URL 参数自动收录（系统分享 / 快捷指令 / AHK 划词） */
+/* URL 参数自动收录（系统分享 / 快捷指令 / AHK 划词 / 大爆炸搜管家） */
 async function handleIncoming() {
   const p = new URLSearchParams(location.search);
+  // 大爆炸「搜管家」：炸出的词直接落到资料库检索框
+  const q = p.get("q");
+  if (q && q.trim()) {
+    exitQuickMode();
+    location.hash = "#/app";
+    switchView("library");
+    searchBox.value = q.trim();
+    renderLibrary();
+    history.replaceState(null, "", location.pathname + location.hash.split("?")[0]);
+    return;
+  }
   let text = p.get("text") || p.get("body") || "";
   const title = p.get("title") || "", url = p.get("url") || "";
   if (url && !text.includes(url)) text += (text ? "\n" : "") + url;
