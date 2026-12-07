@@ -97,18 +97,40 @@ function tokenize(text) {
   return out;
 }
 
+// 虚字：切短语用（在这些字处断开，避免跨词碎片）；边界停用字：gram 以其开头/结尾视为跨词碎片
+const SPLIT_CHARS = "的了是在和与及或把被向对着从到于将就很得太更又还再都只然而虽但因此所以并且呢吧啊吗呀嘛之年月日号做";
+const EDGE_RE = new RegExp("^[的了是在和与及或把被向对着从到于将得很也太更又还再就都只然而虽但因此所以并且呢吧啊吗呀嘛之其这个那]|[" + "的了是在和与及或把被向对着从到于将得很也太更又还再就都只然而虽但因此所以并且呢吧啊吗呀嘛之其这个那完做整罢掉]$");
+
 function extractKeywords(text, topN = 6) {
   const freq = {};
-  tokenize(text).forEach(w => {
-    if (STOP.has(w)) return;
-    // 长词出现时抑制其子串（简化版：只统计）
-    freq[w] = (freq[w] || 0) + 1;
+  // 英文/数字词：整词统计
+  (text.toLowerCase().match(/[a-z0-9_+#.\-]{2,}/g) || []).forEach(w => {
+    if (!/^\d+$/.test(w)) freq[w] = (freq[w] || 0) + 1;
   });
-  // 去掉被更长高频词覆盖的短词
+  // 中文：连续汉字段 → 按虚字切短语 → 短语内取 2~4 字 gram，掐掉跨词边界的碎片
+  (text.match(/[\u4e00-\u9fa5]{2,}/g) || []).forEach(seg => {
+    seg.split(new RegExp("[" + SPLIT_CHARS + "]")).forEach(sub => {
+      if (sub.length < 2) return;
+      const grams = new Set();
+      for (let n = Math.min(4, sub.length); n >= 2; n--) {
+        for (let i = 0; i + n <= sub.length; i++) {
+          const g = sub.slice(i, i + n);
+          if (STOP2.has(g) || EDGE_RE.test(g)) continue;
+          grams.add(g);
+        }
+      }
+      // 整段短语（≤4字）最像真词：剪掉尾巴虚字后加分（"拱窗做"→"拱窗"）
+      const core = sub.replace(new RegExp("[" + SPLIT_CHARS + "]+$"), "");
+      if (core.length >= 2 && core.length <= 4 && !STOP2.has(core)) freq[core] = (freq[core] || 0) + 2;
+      // ≥3字且非整段的 gram 多半跨词，只给象征分——只有重复出现（freq≥2）才可能上来
+      grams.forEach(g => { freq[g] = (freq[g] || 0) + (g.length >= 3 ? 0.4 : 1); });
+    });
+  });
+  // 频率优先（重复出现的才是硬词），同分时长词在前；已被选中长词覆盖的短词剔除
   const words = Object.keys(freq).sort((a, b) => freq[b] - freq[a] || b.length - a.length);
   const kept = [];
   for (const w of words) {
-    if (kept.some(k => k.length > w.length && k.includes(w) && freq[k] >= freq[w] * 0.8)) continue;
+    if (kept.some(k => k.length > w.length && k.includes(w))) continue;
     kept.push(w);
     if (kept.length >= topN) break;
   }
@@ -203,14 +225,16 @@ async function processNote(note) {
         "tags(数组，2-5个短标签，可用用户已有标签)、keywords(数组，3-6个关键词，用于检索)、" +
         "summary(一句话摘要，40字内)、todos(数组，从文本中提取的行动项，每条是完整短句，无则空数组)。只输出 JSON。";
       const user = "用户选择的类型：" + TYPE_LABEL[note.type] + "\n记录内容：\n" + note.text +
-        (note.tags && note.tags.length ? "\n用户自选标签：" + note.tags.join("、") : "");
+        (note.userTags && note.userTags.length ? "\n用户自选标签（必须保留在 tags 里，并放在最前）：" + note.userTags.join("、") : "");
       const out = parseJSON(await llmChat(
         [{ role: "system", content: sys }, { role: "user", content: user }],
         { json: true, temperature: 0.2 }
       ));
       note.type = ["idea", "material", "todo"].includes(out.type) ? out.type : note.type;
       note.category = out.category || ruleCategory(note.text);
-      note.tags = Array.isArray(out.tags) && out.tags.length ? out.tags.slice(0, 6) : (note.tags || []);
+      const userTags = note.userTags || [];
+      const llmTags = Array.isArray(out.tags) ? out.tags.map(t => String(t).replace(/^#/, "").trim()).filter(Boolean) : [];
+      note.tags = [...new Set([...userTags, ...llmTags])].slice(0, 8);
       note.keywords = Array.isArray(out.keywords) ? out.keywords.slice(0, 8) : extractKeywords(note.text);
       note.summary = out.summary || "";
       note.todos = Array.isArray(out.todos) ? out.todos.slice(0, 8).map(t => ({ text: String(t).slice(0, 100), done: false })) : ruleTodos(note.text);
@@ -795,7 +819,8 @@ window.openNote = function (id) {
   document.getElementById("modalBody").innerHTML = `
     <div class="kv"><div class="kv-label">分类 / 标签</div>
       <span class="chip gray">${esc(n.category || "未分类")}</span>
-      ${(n.tags || []).map(t => `<span class="chip plain">#${esc(t)}</span>`).join(" ")}
+      ${(n.tags || []).map((t, i) => `<span class="chip plain">#${esc(t)}<span class="tag-x" title="删除标签" onclick="removeTag('${n.id}',${i})">×</span></span>`).join(" ")}
+      <span class="tag-add"><input id="tagInput" placeholder="加标签" onkeydown="if(event.key==='Enter')addTag('${n.id}')" /><button class="btn" onclick="addTag('${n.id}')">＋</button></span>
       ${n.engine === "llm" ? '<span class="chip amber">AI 处理</span>' : ""}
     </div>
     ${n.thumb ? `<div class="kv"><div class="kv-label">图片</div><img id="origImg" class="note-thumb-lg" src="${n.thumb}" onclick="viewOriginal('${n.id}')" title="点击加载本机原图" /></div>` : ""}
@@ -805,8 +830,55 @@ window.openNote = function (id) {
     ${(n.keywords || []).length ? `<div class="kv"><div class="kv-label">关键词</div>${n.keywords.map(k => `<span class="chip gray">${esc(k)}</span>`).join(" ")}</div>` : ""}
     ${(n.todos || []).length ? `<div class="kv"><div class="kv-label">待办</div>${n.todos.map((t, i) => `<div class="todo-item" style="margin-bottom:6px;padding:8px 12px"><div class="todo-check" onclick="toggleTodo('${n.id}',${i});openNote('${n.id}')">✓</div><div class="todo-text ${t.done ? "done" : ""}" style="${t.done ? "text-decoration:line-through;color:var(--ink-3)" : ""}">${esc(t.text)}</div></div>`).join("")}</div>` : ""}
     ${rel.length ? `<div class="kv"><div class="kv-label">关联内容</div>${rel.map(r => `<span class="chip plain" style="cursor:pointer" onclick="openNote('${r.id}')">${esc(clip(r.text, 18))}…</span>`).join(" ")}</div>` : ""}
-    <div class="btn-row" style="margin-top:16px"><button class="btn danger" onclick="deleteNote('${n.id}')">删除这条记录</button></div>`;
+    <div class="btn-row" style="margin-top:16px"><button class="btn" onclick="reprocessNote('${n.id}')">✦ AI 重新处理</button><button class="btn danger" onclick="deleteNote('${n.id}')">删除这条记录</button></div>`;
   document.getElementById("noteModal").classList.remove("hidden");
+};
+
+/* 自主打标签：详情弹窗里加 / 删；手动标签存 userTags，AI 重处理也不会丢 */
+window.addTag = function (id) {
+  const inp = document.getElementById("tagInput");
+  if (!inp) return;
+  const t = inp.value.trim().replace(/^#/, "");
+  if (!t) return;
+  const n = notes.find(x => x.id === id);
+  if (!n) return;
+  n.tags = n.tags || [];
+  if (n.tags.includes(t)) { toast("这个标签已经有了"); return; }
+  n.tags.push(t);
+  n.userTags = [...new Set([...(n.userTags || []), t])];
+  n.updatedAt = Date.now();
+  saveAll();
+  refreshAll();
+  openNote(id);
+};
+window.removeTag = function (id, idx) {
+  const n = notes.find(x => x.id === id);
+  if (!n || idx < 0 || idx >= (n.tags || []).length) return;
+  const [t] = n.tags.splice(idx, 1);
+  n.userTags = (n.userTags || []).filter(x => x !== t);
+  n.updatedAt = Date.now();
+  saveAll();
+  refreshAll();
+  openNote(id);
+};
+
+/* AI 重新处理：对旧记录（尤其是规则引擎时期的）用当前模型重跑分类/关键词/摘要/待办 */
+window.reprocessNote = async function (id) {
+  const n = notes.find(x => x.id === id);
+  if (!n) return;
+  if (!llmReady()) { toast("先在设置里接入大模型（点「通义 Qwen」预设填 Key 即可）"); return; }
+  toast("AI 重新处理中……");
+  try {
+    n.userTags = [...new Set([...(n.userTags || []), ...(n.tags || [])])];
+    await processNote(n);
+    n.related = findRelated(n).map(x => x.id);
+    n.updatedAt = Date.now();
+    saveAll(); refreshAll();
+    if (!document.getElementById("noteModal").classList.contains("hidden")) openNote(id);
+    toast("重新处理完成：" + (n.engine === "llm" ? clip(n.summary || n.text, 40) : "模型没响应，仍是规则引擎结果"));
+  } catch (e) {
+    toast("处理失败：" + (e.message || e));
+  }
 };
 document.getElementById("modalClose").addEventListener("click", () => document.getElementById("noteModal").classList.add("hidden"));
 document.getElementById("noteModal").addEventListener("click", e => { if (e.target.id === "noteModal") e.currentTarget.classList.add("hidden"); });
@@ -969,6 +1041,28 @@ document.getElementById("btnRerunVision").addEventListener("click", async () => 
 });
 
 /* ---------- 数据导入导出 ---------- */
+document.getElementById("btnReprocessAll").addEventListener("click", async () => {
+  if (!llmReady()) { toast("先在「大模型接入」里接入大模型，再回来重处理"); return; }
+  const list = notes.filter(n => n.engine !== "llm");
+  if (!list.length) { toast("没有需要重处理的记录（都已是 AI 处理过的）"); return; }
+  if (!confirm(`让 AI 重新处理 ${list.length} 条旧记录？分类、关键词、摘要、待办会按现在的模型重做，你手动打的标签会保留。`)) return;
+  const btn = document.getElementById("btnReprocessAll");
+  btn.disabled = true;
+  let ok = 0;
+  for (const n of list) {
+    try {
+      n.userTags = [...new Set([...(n.userTags || []), ...(n.tags || [])])];
+      await processNote(n);
+      n.related = findRelated(n).map(x => x.id);
+      n.updatedAt = Date.now();
+      if (n.engine === "llm") ok++;
+      saveAll();
+    } catch (e) { console.warn("重处理失败", n.id, e); }
+  }
+  btn.disabled = false;
+  refreshAll();
+  toast(`重处理完成：成功 ${ok} / ${list.length}`);
+});
 document.getElementById("btnExport").addEventListener("click", () => {
   const blob = new Blob([JSON.stringify({ notes, reports, qa: qaHistory, exportedAt: Date.now() }, null, 2)], { type: "application/json" });
   const a = document.createElement("a");
@@ -1050,9 +1144,11 @@ window.openFullNote = function (id) {
 async function quickSave(text) {
   text = (text || document.getElementById("quickText").value).trim();
   if (!text) { toast("先丢点什么进来"); return false; }
+  const tagRaw = document.getElementById("quickTags").value || "";
+  const myTags = tagRaw.split(/[\s,，、#]+/).map(t => t.trim()).filter(Boolean).slice(0, 6);
   const guess = /^(https?:\/\/|www\.)/i.test(text) ? "material" : ruleClassify(text);
   const note = {
-    id: uid(), type: guess, text, tags: [], category: "", keywords: [],
+    id: uid(), type: guess, text, tags: [...myTags], userTags: [...myTags], category: "", keywords: [],
     summary: "", todos: [], related: [], engine: "", createdAt: Date.now(), updatedAt: Date.now()
   };
   await processNote(note);
@@ -1060,6 +1156,7 @@ async function quickSave(text) {
   notes.unshift(note);
   saveAll();
   document.getElementById("quickText").value = "";
+  document.getElementById("quickTags").value = "";
   renderRecentCaps();
   toast("已收进胶囊（" + (note.engine === "llm" ? "AI 处理" : "自动分类：" + note.category) + "）");
   return true;
