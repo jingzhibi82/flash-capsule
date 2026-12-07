@@ -83,6 +83,9 @@ body {
 .btn.danger:hover { background: var(--red-soft); }
 .btn:disabled { opacity: .5; cursor: wait; }
 .btn-row { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 8px; }
+.model-row { display: flex; gap: 8px; align-items: center; }
+.model-row .sel { flex: 1; min-width: 0; }
+.model-row .btn { flex: none; padding: 8px 12px; }
 
 .last-processed { margin-top: 18px; }
 .process-card { background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: var(--radius); padding: 16px 18px; box-shadow: var(--shadow); }
