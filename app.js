@@ -286,6 +286,24 @@ function makeThumb(dataUrl, max = 256) {
   });
 }
 
+// 识别用图：优先本机原图压到 1024px（OCR 需要足够分辨率）；跨设备同步来的记录只有缩略图
+async function imageForVision(note) {
+  if (note.imageId) {
+    try {
+      const blob = await imgGet(note.imageId);
+      if (blob) {
+        const dataUrl = await new Promise(res => {
+          const r = new FileReader();
+          r.onload = () => res(r.result);
+          r.readAsDataURL(blob);
+        });
+        return await makeThumb(dataUrl, 1024);
+      }
+    } catch (e) { console.warn("读取原图失败，退回缩略图", e); }
+  }
+  return note.thumb || "";
+}
+
 // 选看图模型：当前激活的勾了就用它；否则找列表里勾了的
 function visionModel() {
   const cur = activeModel();
@@ -298,13 +316,15 @@ async function visionAnalyze(note) {
   if (!m || !note.thumb) { note.imgStatus = "pending"; return note; }
   note.imgStatus = "running";
   try {
+    const imageUrl = await imageForVision(note);
+    if (!imageUrl) throw new Error("取不到图片数据");
     const sys = "你是个人信息管家的图片识别引擎。对用户拍下或贴入的图片输出 JSON：" +
       "text(图中出现的全部文字，如实转录，无文字则空字符串)、desc(画面内容描述，60字内，平实准确)、" +
       "keywords(数组，3-6个检索关键词)、category(从 工作/学习/研究/生活/灵感/资料/其他 选一)、" +
       "summary(一句话概括这条记录，40字内)。只输出 JSON。";
     const user = [
-      { type: "image_url", image_url: { url: note.thumb } },
-      { type: "text", text: "识别这张图片并输出 JSON。" }
+      { type: "image_url", image_url: { url: imageUrl } },
+      { type: "text", text: "识别这张图片并输出 JSON。若图中有文字，务必逐字准确转录，不要概括。" }
     ];
     const url = m.base.replace(/\/+$/, "") + "/chat/completions";
     const res = await fetch(url, {
