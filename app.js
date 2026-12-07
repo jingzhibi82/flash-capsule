@@ -231,6 +231,189 @@ async function processNote(note) {
   return note;
 }
 
+/* ============================================================
+   图片入库（C）：IndexedDB 存原图 · 缩略图随记录同步 · 视觉识别
+   ============================================================ */
+const IMG_DB = "pia_images";
+function imgOpen() {
+  return new Promise((res, rej) => {
+    const rq = indexedDB.open(IMG_DB, 1);
+    rq.onupgradeneeded = () => { if (!rq.result.objectStoreNames.contains("imgs")) rq.result.createObjectStore("imgs"); };
+    rq.onsuccess = () => res(rq.result);
+    rq.onerror = () => rej(rq.error);
+  });
+}
+async function imgPut(id, blob) {
+  const db = await imgOpen();
+  return new Promise((res, rej) => {
+    const tx = db.transaction("imgs", "readwrite");
+    tx.objectStore("imgs").put(blob, id);
+    tx.oncomplete = () => res(); tx.onerror = () => rej(tx.error);
+  });
+}
+async function imgGet(id) {
+  const db = await imgOpen();
+  return new Promise(res => {
+    const rq = db.transaction("imgs").objectStore("imgs").get(id);
+    rq.onsuccess = () => res(rq.result || null);
+    rq.onerror = () => res(null);
+  });
+}
+async function imgDel(id) {
+  try {
+    const db = await imgOpen();
+    await new Promise(res => {
+      const tx = db.transaction("imgs", "readwrite");
+      tx.objectStore("imgs").delete(id);
+      tx.oncomplete = () => res();
+    });
+  } catch (e) { /* 忽略 */ }
+}
+
+function makeThumb(dataUrl, max = 256) {
+  return new Promise(res => {
+    const img = new Image();
+    img.onload = () => {
+      const scale = Math.min(1, max / Math.max(img.width, img.height));
+      const c = document.createElement("canvas");
+      c.width = Math.max(1, Math.round(img.width * scale));
+      c.height = Math.max(1, Math.round(img.height * scale));
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+      try { res(c.toDataURL("image/jpeg", 0.72)); } catch (e) { res(dataUrl); }
+    };
+    img.onerror = () => res(dataUrl);
+    img.src = dataUrl;
+  });
+}
+
+// 选看图模型：当前激活的勾了就用它；否则找列表里勾了的
+function visionModel() {
+  const cur = activeModel();
+  if (cur && cur.vision && cur.base && cur.key && cur.model) return cur;
+  return settings.models.find(m => m.vision && m.base && m.key && m.model) || null;
+}
+
+async function visionAnalyze(note) {
+  const m = visionModel();
+  if (!m || !note.thumb) { note.imgStatus = "pending"; return note; }
+  note.imgStatus = "running";
+  try {
+    const sys = "你是个人信息管家的图片识别引擎。对用户拍下或贴入的图片输出 JSON：" +
+      "text(图中出现的全部文字，如实转录，无文字则空字符串)、desc(画面内容描述，60字内，平实准确)、" +
+      "keywords(数组，3-6个检索关键词)、category(从 工作/学习/研究/生活/灵感/资料/其他 选一)、" +
+      "summary(一句话概括这条记录，40字内)。只输出 JSON。";
+    const user = [
+      { type: "image_url", image_url: { url: note.thumb } },
+      { type: "text", text: "识别这张图片并输出 JSON。" }
+    ];
+    const url = m.base.replace(/\/+$/, "") + "/chat/completions";
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Authorization": "Bearer " + m.key },
+      body: JSON.stringify({ model: m.model, messages: [{ role: "system", content: sys }, { role: "user", content: user }], temperature: 0.2, max_tokens: 1200 })
+    });
+    if (!res.ok) throw new Error("接口返回 " + res.status);
+    const data = await res.json();
+    const out = parseJSON(((data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content) || "").trim());
+    const ocr = String(out.text || "").trim();
+    const desc = String(out.desc || "").trim();
+    const body = (desc ? desc : "") + (ocr ? (desc ? "\n🖼 图中文字：" : "") + ocr : "");
+    if (body) note.text = body;
+    note.type = "material";
+    note.category = out.category || ruleCategory(note.text);
+    note.keywords = Array.isArray(out.keywords) ? out.keywords.slice(0, 8) : extractKeywords(note.text);
+    note.summary = String(out.summary || "").slice(0, 60);
+    note.engine = "llm";
+    note.imgStatus = "done";
+    note.imgErr = "";
+  } catch (e) {
+    console.warn("图片识别失败：", e);
+    note.imgStatus = "fail";
+    note.imgErr = String(e.message || e).slice(0, 120);
+  }
+  return note;
+}
+
+function verifyImage(dataUrl) {
+  return new Promise(res => {
+    const img = new Image();
+    img.onload = () => res(true);
+    img.onerror = () => res(false);
+    img.src = dataUrl;
+  });
+}
+
+async function captureImageFile(file, opts = {}) {
+  if (!file || !/^image\//.test(file.type)) { toast("请选择图片文件"); return; }
+  if (file.size > 25 * 1024 * 1024) { toast("图片太大（超 25MB），先压缩一下"); return; }
+  const imgId = "img_" + uid();
+  const reader = new FileReader();
+  reader.onload = async () => {
+    const dataUrl = reader.result;
+    if (!(await verifyImage(dataUrl))) { toast("图片文件损坏或格式不支持，未入库"); return; }
+    const thumb = await makeThumb(dataUrl);
+    const note = {
+      id: uid(), type: "material", text: "📷 图片记录" + (opts.hint ? "（" + opts.hint + "）" : ""),
+      tags: [], category: "", keywords: [], summary: "", todos: [], related: [],
+      engine: "", createdAt: Date.now(), updatedAt: Date.now(),
+      imageId: imgId, thumb, imgStatus: "pending"
+    };
+    try { await imgPut(imgId, file); } catch (e) { console.warn("原图存档失败（不影响记录本身）", e); }
+    notes.unshift(note);
+    saveAll();
+    refreshAll();
+    if (visionModel()) {
+      toast("图片已入库，识别中……");
+      await visionAnalyze(note);
+      note.updatedAt = Date.now();
+      saveAll();
+      toast(note.imgStatus === "done" ? "识别完成：" + clip(note.summary || note.text, 40) : "识别没成功，已标「待识别」，可在设置里补跑");
+    } else {
+      toast("图片已存档（待识别）——配好看图模型后可在设置里补跑");
+    }
+    refreshAll();
+    if (opts.after) opts.after(note);
+  };
+  reader.readAsDataURL(file);
+}
+
+function renderImgStats() {
+  const el = document.getElementById("imgStats");
+  if (!el) return;
+  const imgs = notes.filter(n => n.thumb);
+  const pend = imgs.filter(n => n.imgStatus !== "done").length;
+  const vm = visionModel();
+  el.innerHTML = `图片记录 <b>${imgs.length}</b> 张 · 待识别 <b>${pend}</b> 张<br>` +
+    (vm ? "看图模型：● " + esc(vm.name || vm.model) + "（入库自动识别）"
+        : "看图模型：○ 未配置 —— 在上方「大模型接入」保存一套勾了「支持看图」的配置即可");
+}
+
+window.rerunVision = async function (id) {
+  const n = notes.find(x => x.id === id);
+  if (!n || !n.thumb) return;
+  if (!visionModel()) { toast("先在设置里保存一套勾了「支持看图」的模型配置"); return; }
+  toast("识别中……");
+  await visionAnalyze(n);
+  n.updatedAt = Date.now();
+  saveAll(); refreshAll();
+  if (!document.getElementById("noteModal").classList.contains("hidden")) openNote(n.id);
+  toast(n.imgStatus === "done" ? "识别完成" : "识别没成功：" + (n.imgErr || "换个模型再试"));
+};
+
+window.viewOriginal = async function (id) {
+  const img = document.getElementById("origImg");
+  const n = notes.find(x => x.id === id);
+  if (!n || !img) return;
+  const blob = n.imageId ? await imgGet(n.imageId) : null;
+  if (blob) {
+    const r = new FileReader();
+    r.onload = () => { img.src = r.result; toast("已切换为本机原图"); };
+    r.readAsDataURL(blob);
+  } else {
+    toast("原图不在本机（这条是从其他设备同步来的），显示的是缩略图");
+  }
+};
+
 /* ---------- 视图路由 ---------- */
 const views = ["compose", "library", "todos", "qa", "digest", "settings"];
 let currentView = "compose";
@@ -377,8 +560,10 @@ function renderLibrary() {
         ${n.category ? `<span class="chip gray">${esc(n.category)}</span>` : ""}
         ${(n.tags || []).map(t => `<span class="chip plain">#${esc(t)}</span>`).join("")}
         ${n.engine === "llm" ? '<span class="chip amber">AI</span>' : ""}
+        ${n.thumb && n.imgStatus !== "done" ? '<span class="chip gray">🖼 待识别</span>' : ""}
         <span class="note-date">${fmtDate(n.createdAt)}</span>
       </div>
+      ${n.thumb ? `<img class="note-thumb" src="${n.thumb}" alt="" loading="lazy" />` : ""}
       <div class="note-text ${q ? "highlight" : ""}">${highlight(clip(n.text, 160), q)}</div>
       ${n.summary ? `<div class="note-summary"><b>摘要</b> ${esc(n.summary)}</div>` : ""}
       ${(n.keywords || []).length ? `<div class="note-kw">${n.keywords.map(k => `<span class="chip gray">${highlight(k, q)}</span>`).join("")}</div>` : ""}
@@ -593,6 +778,8 @@ window.openNote = function (id) {
       ${(n.tags || []).map(t => `<span class="chip plain">#${esc(t)}</span>`).join(" ")}
       ${n.engine === "llm" ? '<span class="chip amber">AI 处理</span>' : ""}
     </div>
+    ${n.thumb ? `<div class="kv"><div class="kv-label">图片</div><img id="origImg" class="note-thumb-lg" src="${n.thumb}" onclick="viewOriginal('${n.id}')" title="点击加载本机原图" /></div>` : ""}
+    ${(n.imgStatus === "pending" || n.imgStatus === "fail") ? `<div class="kv"><div class="kv-label">图片识别</div><span class="chip gray">待识别</span> <button class="btn" onclick="rerunVision('${n.id}')">补跑识别</button>${n.imgErr ? `<span class="todo-src">　${esc(n.imgErr)}</span>` : ""}</div>` : ""}
     <div class="kv"><div class="kv-label">原文</div><pre class="raw">${esc(n.text)}</pre></div>
     ${n.summary ? `<div class="kv"><div class="kv-label">摘要</div>${esc(n.summary)}</div>` : ""}
     ${(n.keywords || []).length ? `<div class="kv"><div class="kv-label">关键词</div>${n.keywords.map(k => `<span class="chip gray">${esc(k)}</span>`).join(" ")}</div>` : ""}
@@ -605,6 +792,8 @@ document.getElementById("modalClose").addEventListener("click", () => document.g
 document.getElementById("noteModal").addEventListener("click", e => { if (e.target.id === "noteModal") e.currentTarget.classList.add("hidden"); });
 
 window.deleteNote = function (id) {
+  const n = notes.find(x => x.id === id);
+  if (n && n.imageId) imgDel(n.imageId);
   notes = notes.filter(n => n.id !== id);
   saveAll();
   document.getElementById("noteModal").classList.add("hidden");
@@ -639,6 +828,7 @@ function renderSettings() {
   document.getElementById("cfgBase").value = cur ? cur.base : settings.base;
   document.getElementById("cfgKey").value = cur ? cur.key : settings.key;
   document.getElementById("cfgModel").value = cur ? cur.model : settings.model;
+  document.getElementById("cfgVision").checked = !!(cur && cur.vision);
   renderModelUI();
   const s = settings.sync;
   document.getElementById("syncProvider").value = s.provider;
@@ -649,6 +839,7 @@ function renderSettings() {
   document.getElementById("davPass").value = s.davPass;
   document.getElementById("syncAuto").checked = !!s.auto;
   toggleSyncFields();
+  renderImgStats();
   updateCfgStatus();
 }
 function updateCfgStatus() {
@@ -674,6 +865,7 @@ document.getElementById("cfgActive").addEventListener("change", e => {
   document.getElementById("cfgBase").value = cur ? cur.base : "";
   document.getElementById("cfgKey").value = cur ? cur.key : "";
   document.getElementById("cfgModel").value = cur ? cur.model : "";
+  document.getElementById("cfgVision").checked = !!(cur && cur.vision);
   toast("已切到：" + (cur ? cur.name : ""));
 });
 
@@ -683,11 +875,11 @@ document.getElementById("btnSaveCfg").addEventListener("click", () => {
   const name = cfgVal("cfgName") || guessModelName(base, model);
   const dup = settings.models.find(m => m.base === base && m.model === model && m.key === key);
   if (dup) { applyModel(dup.id); toast("这套配置已存在，已切换过去：" + dup.name); return; }
-  const m = { id: "m_" + uid(), name, base, key, model };
+  const m = { id: "m_" + uid(), name, base, key, model, vision: document.getElementById("cfgVision").checked };
   settings.models.push(m);
   settings.activeModelId = m.id;
   settings.base = base; settings.key = key; settings.model = model;
-  saveAll(); updateCfgStatus(); renderModelUI();
+  saveAll(); updateCfgStatus(); renderModelUI(); renderImgStats();
   document.getElementById("cfgName").value = name;
   toast("已保存并切换：" + name);
 });
@@ -696,8 +888,10 @@ document.getElementById("btnUpdateCfg").addEventListener("click", () => {
   const cur = activeModel();
   if (!cur) { toast("还没有保存过的配置，点左边「保存为新模型」"); return; }
   cur.base = cfgVal("cfgBase"); cur.key = cfgVal("cfgKey"); cur.model = cfgVal("cfgModel");
+  cur.vision = document.getElementById("cfgVision").checked;
   cur.name = cfgVal("cfgName") || guessModelName(cur.base, cur.model);
   applyModel(cur.id);
+  renderImgStats();
   toast("已更新：" + cur.name);
 });
 
@@ -733,6 +927,25 @@ document.getElementById("btnTestCfg").addEventListener("click", async () => {
     el.textContent = "❌ 连通失败：" + e.message;
     Object.assign(settings, bak);
   }
+});
+
+/* 补跑全部待识别图片 */
+document.getElementById("btnRerunVision").addEventListener("click", async () => {
+  if (!visionModel()) { toast("先保存一套勾了「支持看图」的模型配置（如：通义 Qwen + 勾选支持看图）"); return; }
+  const list = notes.filter(n => n.thumb && n.imgStatus !== "done");
+  if (!list.length) { toast("没有待识别的图片"); return; }
+  const btn = document.getElementById("btnRerunVision");
+  btn.disabled = true;
+  let ok = 0;
+  for (const n of list) {
+    await visionAnalyze(n);
+    n.updatedAt = Date.now();
+    if (n.imgStatus === "done") ok++;
+    saveAll(); renderImgStats();
+  }
+  btn.disabled = false;
+  refreshAll();
+  toast(`补跑完成：成功 ${ok} / ${list.length}`);
 });
 
 /* ---------- 数据导入导出 ---------- */
@@ -866,6 +1079,38 @@ document.getElementById("btnVoice").addEventListener("click", () => {
   listening = true;
   document.getElementById("btnVoice").classList.add("rec");
   st.textContent = "在听……";
+});
+
+/* 图片入口：📷 按钮 / Ctrl+V 粘贴 / 拖拽进页面 */
+const imgInputCompose = document.getElementById("imgInputCompose");
+const imgInputQuick = document.getElementById("imgInputQuick");
+document.getElementById("btnComposeImg").addEventListener("click", () => imgInputCompose.click());
+document.getElementById("btnQuickImg").addEventListener("click", () => imgInputQuick.click());
+imgInputCompose.addEventListener("change", () => {
+  const f = imgInputCompose.files[0];
+  if (f) { captureImageFile(f, { hint: "快速记录", after: () => switchView("library") }); imgInputCompose.value = ""; }
+});
+imgInputQuick.addEventListener("change", () => {
+  const f = imgInputQuick.files[0];
+  if (f) { captureImageFile(f, { hint: "胶囊" }); imgInputQuick.value = ""; }
+});
+document.addEventListener("paste", e => {
+  const items = e.clipboardData && e.clipboardData.items;
+  if (!items) return;
+  for (const it of items) {
+    if (it.type && it.type.startsWith("image/")) {
+      captureImageFile(it.getAsFile(), { hint: "粘贴", after: () => switchView("library") });
+      e.preventDefault();
+      break;
+    }
+  }
+});
+document.addEventListener("dragover", e => { e.preventDefault(); });
+document.addEventListener("drop", e => {
+  const fs = e.dataTransfer && e.dataTransfer.files;
+  if (!fs || !fs.length || !/^image\//.test(fs[0].type)) return;
+  e.preventDefault();
+  captureImageFile(fs[0], { hint: "拖入", after: () => switchView("library") });
 });
 
 /* URL 参数自动收录（系统分享 / 快捷指令 / AHK 划词） */
