@@ -45,7 +45,7 @@
         <div class="capsule-foot">
           <button id="btnVoice" class="icon-btn2" title="语音输入">🎙</button>
           <button id="btnQuickImg" class="icon-btn2" title="拍照 / 选图入库">📷</button>
-          <input id="imgInputQuick" type="file" accept="image/*" class="hidden" />
+          <input id="imgInputQuick" type="file" accept="image/*" multiple class="hidden" />
           <span id="voiceStatus" class="voice-status"></span>
           <button id="btnQuickSave" class="btn primary">收进胶囊</button>
         </div>
@@ -67,7 +67,7 @@
         <div class="compose-foot">
           <input id="composeTags" placeholder="自选标签（可留空，如：青岛、论文）" />
           <button id="btnComposeImg" class="btn" title="拍照 / 选图入库">📷 图片</button>
-          <input id="imgInputCompose" type="file" accept="image/*" class="hidden" />
+          <input id="imgInputCompose" type="file" accept="image/*" multiple class="hidden" />
           <button id="btnSave" class="btn primary">保存并自动处理</button>
         </div>
       </div>
@@ -224,7 +224,9 @@
           <b>📱 安卓</b>：浏览器打开本应用 → 菜单「添加到主屏幕/安装应用」。安装后系统分享菜单会出现「闪念胶囊」——任何 App 里选中内容点「分享」即可直接收录。<br />
           <b>📱 iPhone</b>：iOS 不支持网页分享入口（系统限制），用「快捷指令」替代：快捷指令 → 新建 → 接收「共享表单」中的文本 → 动作「打开 URL」，URL 填 <code>https://jingzhibi82.github.io/flash-capsule/?text=</code>（后接快捷指令的文本变量）。之后分享面板一键收录。<br />
           <b>💻 Windows</b>：使用「闪念胶囊.ahk」桌面壳（需安装 AutoHotkey v2；<code>bang.html</code> 与 <code>pia-dict.js</code> 跟脚本放同一文件夹；脚本放入启动文件夹可开机自启）。<b>Alt+Q</b> 唤出胶囊窗口；选中任意文字按 <b>Alt+C</b>，自动收进胶囊——即桌面划词；按 <b>Alt+B</b> 则是「大爆炸」：文字炸成词块浮窗，点词即复制、Shift+点选一段、可一键「存入胶囊」或「搜管家」，浮窗内再按 Alt+B 关闭。改过脚本记得右键托盘图标 → Reload。<br />
+          <b>💥 手机大爆炸（炸词）</b>：炸词页地址 <code>https://jingzhibi82.github.io/flash-capsule/bang.html</code>（可单独「添加到主屏幕」）。用法一（最简单）：任何 App 里复制文字 → 打开炸词页 → 点「📋 读剪贴板炸开」。用法二（一步到位，最接近锤子长按炸词）：建一条 iPhone 快捷指令——①「获取剪贴板」→ ②「URL 编码」（网页类，把剪贴板文字编码）→ ③「打开 URL」填 <code>https://jingzhibi82.github.io/flash-capsule/bang.html?t=</code> 后接编码结果。以后复制文字后点一下快捷指令（或加到主屏幕/共享表单），直接炸开。安卓可用同样思路在 Tasker 等工具里拼接，或直接分享文字给闪念后到炸词页读剪贴板。<br />
           <b>🎙 语音</b>：胶囊页点麦克风直接说话，边说边转文字（Chrome / Edge / 安卓支持最佳）。<br />
+          <b>🖼 多图</b>：点 📷 一次可选多张，合并为一条记录；电脑上也可一次粘贴/拖入多张。原图留本机，缩略图随记录同步。<br />
           <b>🔁 同步</b>：各端连接同一个 Gist（或 WebDAV），换设备时点一次「拉取合并」即可接续。
         </div>
       </div>
