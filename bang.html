@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>大爆炸</title>
+<style>
+  :root {
+    --paper: #f7f5f0; --card: #ffffff; --ink: #2c2a26; --ink-2: #6b675e; --ink-3: #a09a8e;
+    --line: #e6e1d6; --accent: #2f6f6f; --accent-soft: #e3efee; --amber: #b7791f; --amber-soft: #fbf3e4;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  .hidden { display: none !important; }
+  html, body { height: 100%; }
+  body {
+    font-family: "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
+    background: var(--paper); color: var(--ink); font-size: 14px;
+    display: flex; flex-direction: column; overflow: hidden; user-select: none;
+  }
+  /* 顶栏 */
+  .bar {
+    flex-shrink: 0; height: 38px; display: flex; align-items: center; gap: 8px;
+    padding: 0 10px 0 14px; border-bottom: 1px solid var(--line); background: #fbfaf7;
+  }
+  .mark { color: var(--accent); font-size: 13px; }
+  .name { font-family: "Kaiti SC", "STKaiti", serif; font-weight: 700; font-size: 15px; letter-spacing: 1px; }
+  .meta { margin-left: auto; font-size: 11px; color: var(--ink-3); letter-spacing: .3px; }
+  .close {
+    border: none; background: none; color: var(--ink-3); font-size: 13px; cursor: pointer;
+    width: 24px; height: 24px; border-radius: 6px; line-height: 1;
+  }
+  .close:hover { background: #f0ede6; color: var(--ink); }
+  /* 舞台 */
+  #stage { flex: 1; overflow-y: auto; padding: 16px 16px 6px; position: relative; }
+  #stage::-webkit-scrollbar { width: 6px; }
+  #stage::-webkit-scrollbar-thumb { background: #ddd7ca; border-radius: 3px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 7px 6px; align-content: flex-start; }
+  .w {
+    border: 1px solid var(--line); background: var(--card); color: var(--ink);
+    border-radius: 9px; padding: 5px 10px; font-size: 15px; line-height: 1.2;
+    font-family: inherit; cursor: pointer; position: relative;
+    transition: transform .12s, background .12s, border-color .12s, color .12s;
+    box-shadow: 0 1px 2px rgba(44,42,38,.04);
+  }
+  .w:hover { border-color: var(--accent); background: var(--accent-soft); transform: translateY(-1px); }
+  .w:active { transform: scale(.96); }
+  .w.on { background: var(--accent); border-color: var(--accent); color: #fff; box-shadow: 0 2px 8px rgba(47,111,111,.28); }
+  .w.hit { background: var(--amber-soft); border-color: var(--amber); color: var(--amber); }
+  .w sup { font-size: 9px; color: var(--ink-3); margin-left: 2px; top: -4px; position: relative; }
+  .w.on sup { color: rgba(255,255,255,.75); }
+  .w.lat { font-size: 13px; }
+  /* 空态 */
+  .empty { padding: 10px 4px; display: flex; flex-direction: column; gap: 10px; }
+  .empty textarea {
+    width: 100%; height: 190px; resize: none; border: 1px solid var(--line); border-radius: 10px;
+    padding: 12px; font: inherit; font-size: 14px; line-height: 1.7; background: var(--card);
+    color: var(--ink); outline: none; user-select: text;
+  }
+  .empty textarea:focus { border-color: var(--accent); }
+  /* 底栏 */
+  .foot {
+    flex-shrink: 0; display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+    padding: 9px 12px; border-top: 1px solid var(--line); background: #fbfaf7;
+  }
+  .btn {
+    border: 1px solid var(--line); background: var(--card); color: var(--ink-2); font: inherit;
+    font-size: 12.5px; padding: 5px 10px; border-radius: 7px; cursor: pointer; transition: all .12s;
+  }
+  .btn:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn.primary:hover { filter: brightness(1.08); color: #fff; }
+  .hint { margin-left: auto; font-size: 11px; color: var(--ink-3); white-space: nowrap; }
+  /* 轻提示 */
+  .toast {
+    position: fixed; left: 50%; bottom: 58px; transform: translate(-50%, 8px);
+    background: rgba(44,42,38,.92); color: #f7f5f0; font-size: 12.5px; padding: 7px 14px;
+    border-radius: 20px; opacity: 0; pointer-events: none; transition: all .18s; max-width: 82%;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .toast.show { opacity: 1; transform: translate(-50%, 0); }
+</style>
+</head>
+<body>
+<header class="bar">
+  <span class="mark">✦</span><span class="name">大爆炸</span>
+  <span class="meta" id="meta"></span>
+  <button class="close" id="btnClose" title="关闭（Alt+B 也行）">✕</button>
+</header>
+
+<main id="stage">
+  <div class="chips" id="chips"></div>
+  <div class="empty hidden" id="empty">
+    <textarea id="pasteBox" placeholder="把要炸开的文字贴进来…"></textarea>
+    <button class="btn primary" id="btnBang" style="align-self:flex-start">炸开</button>
+  </div>
+</main>
+
+<footer class="foot">
+  <button class="btn" id="btnCopy">复制全部</button>
+  <button class="btn" id="btnSelAll">全选</button>
+  <button class="btn" id="btnCap">存入胶囊</button>
+  <button class="btn" id="btnSearch">搜管家</button>
+  <span class="hint" id="hint">点词=复制 · Shift+点=选一段</span>
+</footer>
+
+<div class="toast" id="toast"></div>
+
+<script src="pia-dict.js"></script>
+<script>
+/* ============================================================
+   大爆炸 · 炸词面板
+   分词用浏览器内置 ICU（Intl.Segmenter）真词典切词，
+   不用规则猜测——中文切词质量与质量差的规则引擎不可同日而语。
+   入口：
+     1) 桌面壳 Alt+B 选中文字 → 以 #t=<编码文本> 呼出本页
+     2) 直接打开本页 → 贴文字 → 炸开
+   ============================================================ */
+const CAPTURE_URL = "https://jingzhibi82.github.io/flash-capsule/";
+const $ = id => document.getElementById(id);
+const stage = $("stage"), chipsBox = $("chips"), emptyBox = $("empty"), metaEl = $("meta");
+const toastEl = $("toast");
+
+let source = "";          // 原文
+let toks = [];            // [{text,start,end}]
+let sel = [];             // 选中的词序号（升序无关，只存集合）
+let anchor = -1;          // Shift+点的起点
+
+/* ---------- 取文本 ---------- */
+function readIncoming() {
+  const p = new URLSearchParams(location.search);
+  let raw = p.get("t") || "";
+  if (!raw && location.hash) {
+    const h = location.hash.replace(/^#/, "");
+    raw = h.startsWith("t=") ? h.slice(2) : h;
+  }
+  if (!raw) return "";
+  try { raw = decodeURIComponent(raw.replace(/\+/g, "%20")); } catch (e) {}
+  return raw.replace(/\r\n/g, "\n").trim();
+}
+
+/* ---------- 分词 ----------
+   共享模块 pia-dict.js 提供 ICU 真分词 + 专名合并（资料库关键词也用同一套）。 */
+function tokenize(text) {
+  if (window.PIA_SEGMENT) return window.PIA_SEGMENT(text);
+  // pia-dict.js 不在同文件夹时的退路：粗切，不加专名合并
+  const out = [], PUNCT = /^[\s\p{P}\p{S}]+$/u;
+  if (window.Intl && Intl.Segmenter) {
+    const seg = new Intl.Segmenter("zh-Hans", { granularity: "word" });
+    for (const s of seg.segment(text)) {
+      const t = s.segment;
+      if (!t || !t.trim() || PUNCT.test(t)) continue;
+      out.push({ text: t, start: s.index, end: s.index + t.length });
+    }
+  } else {
+    const re = /[一-龥]{1,2}|[A-Za-z0-9_.@#\-]+/g;
+    let m;
+    while ((m = re.exec(text))) out.push({ text: m[0], start: m.index, end: m.index + m[0].length });
+  }
+  return out;
+}
+
+/* ---------- 渲染 ---------- */
+function render() {
+  const freq = {};
+  toks.forEach(t => (freq[t.text] = (freq[t.text] || 0) + 1));
+
+  chipsBox.innerHTML = toks.map((t, i) => {
+    const latin = /^[A-Za-z0-9_.@#\-/]+$/.test(t.text);
+    const n = freq[t.text];
+    return `<button class="w${latin ? " lat" : ""}" data-i="${i}" title="${esc(t.text)}">${esc(t.text)}${n > 1 ? `<sup>${n}</sup>` : ""}</button>`;
+  }).join("");
+
+  chipsBox.querySelectorAll(".w").forEach((el, i) => {
+    el.addEventListener("click", e => onWord(i, e));
+  });
+
+  const chars = source.replace(/\s/g, "").length;
+  metaEl.textContent = `${toks.length} 词 · ${chars} 字`;
+  burst();
+  updateFoot();
+}
+
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+/* 从中心炸开 */
+function burst() {
+  const els = [...chipsBox.querySelectorAll(".w")];
+  if (!els.length || !els[0].animate) return;
+  const cx = innerWidth / 2, cy = innerHeight / 2;
+  els.forEach((el, i) => {
+    const r = el.getBoundingClientRect();
+    const dx = (cx - (r.left + r.width / 2)) * 0.8;
+    const dy = (cy - (r.top + r.height / 2)) * 0.8;
+    el.animate([
+      { transform: `translate(${dx}px,${dy}px) scale(.45)`, opacity: 0, filter: "blur(3px)" },
+      { transform: "translate(0,0) scale(1)", opacity: 1, filter: "blur(0)" }
+    ], { duration: 300, delay: Math.min(220, i * 8), easing: "cubic-bezier(.2,.75,.3,1)", fill: "backwards" });
+  });
+}
+
+/* ---------- 交互 ---------- */
+function onWord(i, e) {
+  if (e.shiftKey && anchor >= 0) {
+    const a = Math.min(anchor, i), b = Math.max(anchor, i);
+    sel = []; for (let k = a; k <= b; k++) sel.push(k);
+    paint(); updateFoot();
+    return;
+  }
+  anchor = i;
+  sel = [i];
+  paint();
+  updateFoot();
+  copy(currentText());
+  flash(i);
+  toast("已复制：" + (toks[i].text.length > 12 ? toks[i].text.slice(0, 12) + "…" : toks[i].text));
+}
+
+function paint() {
+  const set = new Set(sel);
+  chipsBox.querySelectorAll(".w").forEach((el, i) => el.classList.toggle("on", set.has(i)));
+}
+
+function flash(i) {
+  const el = chipsBox.querySelector(`[data-i="${i}"]`);
+  if (!el || !el.animate) return;
+  el.classList.add("hit");
+  el.animate([{ transform: "scale(1)" }, { transform: "scale(1.12)" }, { transform: "scale(1)" }],
+    { duration: 240, easing: "ease-out" });
+  setTimeout(() => el.classList.remove("hit"), 380);
+}
+
+/* 当前要复制的文本：选中段用原文切片，保留标点与空格 */
+function currentText() {
+  if (!sel.length) return source;
+  const idx = [...sel].sort((a, b) => a - b);
+  return source.slice(toks[idx[0]].start, toks[idx[idx.length - 1]].end).trim();
+}
+
+function primaryWord() {
+  if (sel.length) return toks[[...sel].sort((a, b) => a - b)[0]].text;
+  return toks.length ? toks[0].text : "";
+}
+
+function updateFoot() {
+  $("btnCopy").textContent = sel.length ? `复制选中 (${sel.length})` : "复制全部";
+  $("btnSelAll").textContent = sel.length === toks.length && toks.length ? "取消全选" : "全选";
+}
+
+/* ---------- 剪贴板 ---------- */
+async function copy(text) {
+  if (!text) return;
+  try { await navigator.clipboard.writeText(text); return; }
+  catch (e) {}
+  const ta = document.createElement("textarea");
+  ta.value = text; ta.style.cssText = "position:fixed;opacity:0;left:-9999px";
+  document.body.appendChild(ta); ta.select();
+  try { document.execCommand("copy"); } catch (e) {}
+  ta.remove();
+}
+
+let toastTimer = null;
+function toast(msg) {
+  toastEl.textContent = msg;
+  toastEl.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toastEl.classList.remove("show"), 1500);
+}
+
+/* ---------- 按钮 ---------- */
+$("btnCopy").addEventListener("click", async () => {
+  const t = currentText();
+  if (!t) { toast("没有可复制的内容"); return; }
+  await copy(t);
+  toast(sel.length ? `已复制 ${sel.length} 个词` : "已复制全部");
+});
+
+$("btnSelAll").addEventListener("click", () => {
+  sel = sel.length === toks.length ? [] : toks.map((_, i) => i);
+  anchor = toks.length ? 0 : -1;
+  paint(); updateFoot();
+});
+
+$("btnCap").addEventListener("click", () => {
+  const t = currentText();
+  if (!t) { toast("没有可存入的内容"); return; }
+  window.open(CAPTURE_URL + "?text=" + encodeURIComponent(t), "_blank");
+  toast("已送去胶囊");
+});
+
+$("btnSearch").addEventListener("click", () => {
+  const w = primaryWord();
+  if (!w) { toast("先炸开一段文字"); return; }
+  window.open(CAPTURE_URL + "?q=" + encodeURIComponent(w), "_blank");
+  toast("在管家里搜「" + w + "」");
+});
+
+$("btnClose").addEventListener("click", closeSelf);
+
+function closeSelf() {
+  try { window.close(); } catch (e) {}
+  setTimeout(() => { if (!window.closed) toast("按 Alt+B 关闭本窗"); }, 150);
+}
+
+/* ---------- 键盘 ---------- */
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape") { closeSelf(); return; }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") {
+    if (document.activeElement && document.activeElement.tagName === "TEXTAREA") return;
+    e.preventDefault();
+    sel = toks.map((_, i) => i); paint(); updateFoot();
+    return;
+  }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c") {
+    if (document.activeElement && document.activeElement.tagName === "TEXTAREA") return;
+    copy(currentText()); toast("已复制");
+  }
+});
+
+/* ---------- 启动 ---------- */
+function load(text) {
+  source = text;
+  if (!source) {
+    emptyBox.classList.remove("hidden");
+    chipsBox.classList.add("hidden");
+    metaEl.textContent = "";
+    $("pasteBox").focus();
+    return;
+  }
+  if (source.length > 6000) source = source.slice(0, 6000);
+  toks = tokenize(source);
+  sel = []; anchor = -1;
+  if (!toks.length) { emptyBox.classList.remove("hidden"); return; }
+  emptyBox.classList.add("hidden");
+  chipsBox.classList.remove("hidden");
+  render();
+}
+
+$("btnBang").addEventListener("click", () => {
+  const t = $("pasteBox").value.trim();
+  if (!t) { toast("先贴点文字"); return; }
+  load(t);
+});
+$("pasteBox").addEventListener("keydown", e => {
+  if ((e.ctrlKey || e.metaKey) && e.key === "Enter") $("btnBang").click();
+});
+
+// 拖入 / 粘贴外部文本
+window.addEventListener("paste", e => {
+  if (document.activeElement === $("pasteBox")) return;
+  const t = (e.clipboardData || window.clipboardData).getData("text");
+  if (t && t.trim()) { e.preventDefault(); load(t.trim()); }
+});
+
+load(readIncoming());
+</script>
+</body>
+</html>
