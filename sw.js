@@ -1,6 +1,6 @@
 /* 闪念胶囊 Service Worker：导航请求网络优先、静态资源缓存优先 */
-const CACHE = "pia-v11";
-const ASSETS = ["./", "./index.html", "./style.css", "./app.js", "./manifest.json"];
+const CACHE = "pia-v12";
+const ASSETS = ["./", "./index.html", "./style.css", "./app.js", "./manifest.json", "./bang.html", "./pia-dict.js"];
 
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)).then(() => self.skipWaiting()));
