@@ -340,10 +340,14 @@ function makeThumb(dataUrl, max = 256) {
 }
 
 // 识别用图：优先本机原图压到 1024px（OCR 需要足够分辨率）；跨设备同步来的记录只有缩略图
-async function imageForVision(note) {
-  if (note.imageId) {
+// index 指定多图中的第几张；不传则取第一张（兼容旧调用）
+async function imageForVision(note, index) {
+  const imgs = note.images || (note.imageId ? [{ id: note.imageId, thumb: note.thumb }] : []);
+  const ref = imgs.length ? imgs[index || 0] : null;
+  if (!ref) return "";
+  if (ref.id) {
     try {
-      const blob = await imgGet(note.imageId);
+      const blob = await imgGet(ref.id);
       if (blob) {
         const dataUrl = await new Promise(res => {
           const r = new FileReader();
@@ -354,7 +358,7 @@ async function imageForVision(note) {
       }
     } catch (e) { console.warn("读取原图失败，退回缩略图", e); }
   }
-  return note.thumb || "";
+  return ref.thumb || "";
 }
 
 // 选看图模型：当前激活的勾了就用它；否则找列表里勾了的
@@ -364,41 +368,73 @@ function visionModel() {
   return settings.models.find(m => m.vision && m.base && m.key && m.model) || null;
 }
 
+// 识别单张图，返回 {text,desc,keywords,category,summary}；失败抛错
+async function visionOne(m, imageUrl) {
+  const sys = "你是个人信息管家的图片识别引擎。对用户拍下或贴入的图片输出 JSON：" +
+    "text(图中出现的全部文字，如实转录，无文字则空字符串)、desc(画面内容描述，60字内，平实准确)、" +
+    "keywords(数组，3-6个检索关键词)、category(从 工作/学习/研究/生活/灵感/资料/其他 选一)、" +
+    "summary(一句话概括这条记录，40字内)。只输出 JSON。";
+  const user = [
+    { type: "image_url", image_url: { url: imageUrl } },
+    { type: "text", text: "识别这张图片并输出 JSON。若图中有文字，务必逐字准确转录，不要概括。" }
+  ];
+  const url = m.base.replace(/\/+$/, "") + "/chat/completions";
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "Authorization": "Bearer " + m.key },
+    body: JSON.stringify({ model: m.model, messages: [{ role: "system", content: sys }, { role: "user", content: user }], temperature: 0.2, max_tokens: 1200 })
+  });
+  if (!res.ok) throw new Error("接口返回 " + res.status);
+  const data = await res.json();
+  const content = ((data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content) || "").trim();
+  return parseJSON(content) || {};
+}
+
 async function visionAnalyze(note) {
   const m = visionModel();
-  if (!m || !note.thumb) { note.imgStatus = "pending"; return note; }
+  const imgs = note.images || (note.imageId ? [{ id: note.imageId, thumb: note.thumb }] : []);
+  if (!m || !imgs.length) { note.imgStatus = "pending"; return note; }
   note.imgStatus = "running";
   try {
-    const imageUrl = await imageForVision(note);
-    if (!imageUrl) throw new Error("取不到图片数据");
-    const sys = "你是个人信息管家的图片识别引擎。对用户拍下或贴入的图片输出 JSON：" +
-      "text(图中出现的全部文字，如实转录，无文字则空字符串)、desc(画面内容描述，60字内，平实准确)、" +
-      "keywords(数组，3-6个检索关键词)、category(从 工作/学习/研究/生活/灵感/资料/其他 选一)、" +
-      "summary(一句话概括这条记录，40字内)。只输出 JSON。";
-    const user = [
-      { type: "image_url", image_url: { url: imageUrl } },
-      { type: "text", text: "识别这张图片并输出 JSON。若图中有文字，务必逐字准确转录，不要概括。" }
-    ];
-    const url = m.base.replace(/\/+$/, "") + "/chat/completions";
-    const res = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "Authorization": "Bearer " + m.key },
-      body: JSON.stringify({ model: m.model, messages: [{ role: "system", content: sys }, { role: "user", content: user }], temperature: 0.2, max_tokens: 1200 })
-    });
-    if (!res.ok) throw new Error("接口返回 " + res.status);
-    const data = await res.json();
-    const out = parseJSON(((data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content) || "").trim());
-    const ocr = String(out.text || "").trim();
-    const desc = String(out.desc || "").trim();
-    const body = (desc ? desc : "") + (ocr ? (desc ? "\n🖼 图中文字：" : "") + ocr : "");
-    if (body) note.text = body;
+    const outs = [];
+    let lastErr = null;
+    for (let i = 0; i < imgs.length; i++) {
+      const imageUrl = await imageForVision(note, i);
+      if (!imageUrl) { lastErr = new Error("取不到第 " + (i + 1) + " 张图片数据"); continue; }
+      try { outs.push(await visionOne(m, imageUrl)); }
+      catch (e) { lastErr = e; console.warn("第 " + (i + 1) + " 张识别失败：", e.message); }
+    }
+    if (!outs.length) throw lastErr || new Error("全部图片识别失败");
+
+    if (outs.length === 1) {
+      const o = outs[0];
+      const ocr = String(o.text || "").trim(), desc = String(o.desc || "").trim();
+      const body = (desc ? desc : "") + (ocr ? (desc ? "\n🖼 图中文字：" : "") + ocr : "");
+      if (body) note.text = body;
+      note.category = o.category || ruleCategory(note.text);
+      note.keywords = Array.isArray(o.keywords) ? o.keywords.slice(0, 8) : extractKeywords(note.text);
+      note.summary = String(o.summary || "").slice(0, 60);
+    } else {
+      // 多图：逐张正文分块拼接、中文 OCR 去重、关键词合并去重
+      const blocks = outs.map((o, i) => {
+        const ocr = String(o.text || "").trim(), desc = String(o.desc || "").trim();
+        const head = "【第" + (i + 1) + "张】" + (desc || "");
+        return ocr ? head + (desc ? "\n🖼 图中文字：" : "") + ocr : head;
+      }).filter(Boolean);
+      note.text = blocks.join("\n");
+      const allWords = outs.map(o => String(o.text || "").trim()).filter(Boolean);
+      const seen = new Set(), dedup = [];
+      for (const w of allWords) { if (!seen.has(w)) { seen.add(w); dedup.push(w); } }
+      const kw = [];
+      for (const o of outs) if (Array.isArray(o.keywords)) for (const k of o.keywords) if (k && !kw.includes(k)) kw.push(k);
+      note.keywords = kw.slice(0, 10);
+      note.category = outs.find(o => o.category)?.category || ruleCategory(note.text);
+      note.summary = "共 " + outs.length + " 张图：" + outs.map(o => String(o.summary || o.desc || "").slice(0, 20)).filter(Boolean).join("；").slice(0, 56);
+    }
     note.type = "material";
-    note.category = out.category || ruleCategory(note.text);
-    note.keywords = Array.isArray(out.keywords) ? out.keywords.slice(0, 8) : extractKeywords(note.text);
-    note.summary = String(out.summary || "").slice(0, 60);
     note.engine = "llm";
-    note.imgStatus = "done";
-    note.imgErr = "";
+    note.imgStatus = "done"; // 有任一图识别成功即算完成
+    note.imgErr = lastErr && outs.length < imgs.length ? "部分图片未识别：" + String(lastErr.message || lastErr).slice(0, 80) : "";
   } catch (e) {
     console.warn("图片识别失败：", e);
     note.imgStatus = "fail";
@@ -416,38 +452,61 @@ function verifyImage(dataUrl) {
   });
 }
 
-async function captureImageFile(file, opts = {}) {
-  if (!file || !/^image\//.test(file.type)) { toast("请选择图片文件"); return; }
-  if (file.size > 25 * 1024 * 1024) { toast("图片太大（超 25MB），先压缩一下"); return; }
-  const imgId = "img_" + uid();
-  const reader = new FileReader();
-  reader.onload = async () => {
-    const dataUrl = reader.result;
-    if (!(await verifyImage(dataUrl))) { toast("图片文件损坏或格式不支持，未入库"); return; }
-    const thumb = await makeThumb(dataUrl);
-    const note = {
-      id: uid(), type: "material", text: "📷 图片记录" + (opts.hint ? "（" + opts.hint + "）" : ""),
-      tags: [], category: "", keywords: [], summary: "", todos: [], related: [],
-      engine: "", createdAt: Date.now(), updatedAt: Date.now(),
-      imageId: imgId, thumb, imgStatus: "pending"
+// 单张文件的异步读取 + 校验 + 缩略图，成功返回 {id, thumb, file}
+function readImageFile(file) {
+  return new Promise((resolve, reject) => {
+    if (!file || !/^image\//.test(file.type)) { reject(new Error("非图片文件")); return; }
+    if (file.size > 25 * 1024 * 1024) { reject(new Error("图片太大（超 25MB）")); return; }
+    const reader = new FileReader();
+    reader.onload = async () => {
+      try {
+        const dataUrl = reader.result;
+        if (!(await verifyImage(dataUrl))) { reject(new Error("图片损坏或格式不支持")); return; }
+        const thumb = await makeThumb(dataUrl);
+        resolve({ id: "img_" + uid(), thumb, file });
+      } catch (e) { reject(e); }
     };
-    try { await imgPut(imgId, file); } catch (e) { console.warn("原图存档失败（不影响记录本身）", e); }
-    notes.unshift(note);
-    saveAll();
-    refreshAll();
-    if (visionModel()) {
-      toast("图片已入库，识别中……");
-      await visionAnalyze(note);
-      note.updatedAt = Date.now();
-      saveAll();
-      toast(note.imgStatus === "done" ? "识别完成：" + clip(note.summary || note.text, 40) : "识别没成功，已标「待识别」，可在设置里补跑");
-    } else {
-      toast("图片已存档（待识别）——配好看图模型后可在设置里补跑");
-    }
-    refreshAll();
-    if (opts.after) opts.after(note);
+    reader.onerror = () => reject(new Error("读取失败"));
+    reader.readAsDataURL(file);
+  });
+}
+
+// 支持一条多图：传入文件数组或单个文件；全部合并成一条记录。
+// images 存每张 {id, thumb}；兼容字段 imageId/thumb 仍指向第一张（老代码路径零回归）。
+async function captureImageFile(files, opts = {}) {
+  const list = (Array.isArray(files) ? files : [files]).filter(Boolean);
+  if (!list.length) return;
+  const results = [];
+  for (const f of list) {
+    try { results.push(await readImageFile(f)); }
+    catch (e) { console.warn("跳过一张图片：", e.message); }
+  }
+  if (!results.length) { toast("没有可用的图片"); return; }
+  const images = results.map(r => ({ id: r.id, thumb: r.thumb }));
+  const note = {
+    id: uid(), type: "material", text: "📷 图片记录" + (results.length > 1 ? "（" + results.length + " 张）" : "") + (opts.hint ? "（" + opts.hint + "）" : ""),
+    tags: [], category: "", keywords: [], summary: "", todos: [], related: [],
+    engine: "", createdAt: Date.now(), updatedAt: Date.now(),
+    images, imageId: images[0].id, thumb: images[0].thumb, imgStatus: "pending"
   };
-  reader.readAsDataURL(file);
+  // 原图逐张存本机 IndexedDB
+  for (const r of results) {
+    try { await imgPut(r.id, r.file); } catch (e) { console.warn("原图存档失败（不影响记录本身）", e); }
+  }
+  notes.unshift(note);
+  saveAll();
+  refreshAll();
+  if (visionModel()) {
+    toast(results.length > 1 ? results.length + " 张图已入库，逐张识别中……" : "图片已入库，识别中……");
+    await visionAnalyze(note);
+    note.updatedAt = Date.now();
+    saveAll();
+    toast(note.imgStatus === "done" ? "识别完成：" + clip(note.summary || note.text, 40) : "识别没成功，已标「待识别」，可在设置里补跑");
+  } else {
+    toast("图片已存档（待识别）——配好看图模型后可在设置里补跑");
+  }
+  refreshAll();
+  if (opts.after) opts.after(note);
 }
 
 function renderImgStats() {
@@ -473,19 +532,34 @@ window.rerunVision = async function (id) {
   toast(n.imgStatus === "done" ? "识别完成" : "识别没成功：" + (n.imgErr || "换个模型再试"));
 };
 
-window.viewOriginal = async function (id) {
-  const img = document.getElementById("origImg");
+window.viewOriginal = async function (id, index) {
   const n = notes.find(x => x.id === id);
-  if (!n || !img) return;
-  const blob = n.imageId ? await imgGet(n.imageId) : null;
-  if (blob) {
-    const r = new FileReader();
-    r.onload = () => { img.src = r.result; toast("已切换为本机原图"); };
-    r.readAsDataURL(blob);
-  } else {
-    toast("原图不在本机（这条是从其他设备同步来的），显示的是缩略图");
+  if (!n) return;
+  const imgs = n.images || (n.imageId ? [{ id: n.imageId, thumb: n.thumb }] : []);
+  const ref = imgs[index || 0];
+  const img = document.getElementById("origImg_" + (index || 0)) || document.getElementById("origImg");
+  if (!ref || !img) return;
+  if (ref.id) {
+    const blob = await imgGet(ref.id);
+    if (blob) {
+      const r = new FileReader();
+      r.onload = () => { img.src = r.result; toast("已切换为本机原图（第 " + ((index || 0) + 1) + " 张）"); };
+      r.readAsDataURL(blob);
+      return;
+    }
   }
+  toast("原图不在本机（这条是从其他设备同步来的），显示的是缩略图");
 };
+
+// 详情弹窗内的图片区：多图平铺，每张可点加载本机原图
+function renderDetailImages(n) {
+  const imgs = n.images || (n.imageId ? [{ id: n.imageId, thumb: n.thumb }] : []);
+  if (!imgs.length) return "";
+  const thumbs = imgs.map((im, i) =>
+    `<img id="origImg_${i}" class="note-thumb-lg" src="${im.thumb}" onclick="viewOriginal('${n.id}',${i})" title="第 ${i + 1} 张，点击加载本机原图" />`
+  ).join("");
+  return `<div class="kv"><div class="kv-label">图片${imgs.length > 1 ? "（" + imgs.length + " 张）" : ""}</div><div class="detail-imgs">${thumbs}</div></div>`;
+}
 
 /* ---------- 视图路由 ---------- */
 const views = ["compose", "library", "todos", "qa", "digest", "settings"];
@@ -636,7 +710,7 @@ function renderLibrary() {
         ${n.thumb && n.imgStatus !== "done" ? '<span class="chip gray">🖼 待识别</span>' : ""}
         <span class="note-date">${fmtDate(n.createdAt)}</span>
       </div>
-      ${n.thumb ? `<img class="note-thumb" src="${n.thumb}" alt="" loading="lazy" />` : ""}
+      ${n.thumb ? `<div class="thumb-wrap"><img class="note-thumb" src="${n.thumb}" alt="" loading="lazy" />${((n.images && n.images.length) || 1) > 1 ? `<span class="thumb-count">+${(n.images.length - 1)}</span>` : ""}</div>` : ""}
       <div class="note-text ${q ? "highlight" : ""}">${highlight(clip(n.text, 160), q)}</div>
       ${n.summary ? `<div class="note-summary"><b>摘要</b> ${esc(n.summary)}</div>` : ""}
       ${(n.keywords || []).length ? `<div class="note-kw">${n.keywords.map(k => `<span class="chip gray">${highlight(k, q)}</span>`).join("")}</div>` : ""}
@@ -852,7 +926,7 @@ window.openNote = function (id) {
       <span class="tag-add"><input id="tagInput" placeholder="加标签" onkeydown="if(event.key==='Enter')addTag('${n.id}')" /><button class="btn" onclick="addTag('${n.id}')">＋</button></span>
       ${n.engine === "llm" ? '<span class="chip amber">AI 处理</span>' : ""}
     </div>
-    ${n.thumb ? `<div class="kv"><div class="kv-label">图片</div><img id="origImg" class="note-thumb-lg" src="${n.thumb}" onclick="viewOriginal('${n.id}')" title="点击加载本机原图" /></div>` : ""}
+    ${renderDetailImages(n)}
     ${(n.imgStatus === "pending" || n.imgStatus === "fail") ? `<div class="kv"><div class="kv-label">图片识别</div><span class="chip gray">待识别</span> <button class="btn" onclick="rerunVision('${n.id}')">补跑识别</button>${n.imgErr ? `<span class="todo-src">　${esc(n.imgErr)}</span>` : ""}</div>` : ""}
     <div class="kv"><div class="kv-label">原文</div><pre class="raw">${esc(n.text)}</pre></div>
     ${n.summary ? `<div class="kv"><div class="kv-label">摘要</div>${esc(n.summary)}</div>` : ""}
@@ -914,7 +988,10 @@ document.getElementById("noteModal").addEventListener("click", e => { if (e.targ
 
 window.deleteNote = function (id) {
   const n = notes.find(x => x.id === id);
-  if (n && n.imageId) imgDel(n.imageId);
+  if (n) {
+    const imgs = n.images || (n.imageId ? [{ id: n.imageId }] : []);
+    imgs.forEach(im => im && im.id && imgDel(im.id));
+  }
   notes = notes.filter(n => n.id !== id);
   saveAll();
   document.getElementById("noteModal").classList.add("hidden");
@@ -1234,30 +1311,26 @@ const imgInputQuick = document.getElementById("imgInputQuick");
 document.getElementById("btnComposeImg").addEventListener("click", () => imgInputCompose.click());
 document.getElementById("btnQuickImg").addEventListener("click", () => imgInputQuick.click());
 imgInputCompose.addEventListener("change", () => {
-  const f = imgInputCompose.files[0];
-  if (f) { captureImageFile(f, { hint: "快速记录", after: () => switchView("library") }); imgInputCompose.value = ""; }
+  const fs = Array.from(imgInputCompose.files || []);
+  if (fs.length) { captureImageFile(fs, { hint: "快速记录", after: () => switchView("library") }); imgInputCompose.value = ""; }
 });
 imgInputQuick.addEventListener("change", () => {
-  const f = imgInputQuick.files[0];
-  if (f) { captureImageFile(f, { hint: "胶囊" }); imgInputQuick.value = ""; }
+  const fs = Array.from(imgInputQuick.files || []);
+  if (fs.length) { captureImageFile(fs, { hint: "胶囊" }); imgInputQuick.value = ""; }
 });
 document.addEventListener("paste", e => {
   const items = e.clipboardData && e.clipboardData.items;
   if (!items) return;
-  for (const it of items) {
-    if (it.type && it.type.startsWith("image/")) {
-      captureImageFile(it.getAsFile(), { hint: "粘贴", after: () => switchView("library") });
-      e.preventDefault();
-      break;
-    }
-  }
+  const imgs = [];
+  for (const it of items) if (it.type && it.type.startsWith("image/")) { const f = it.getAsFile(); if (f) imgs.push(f); }
+  if (imgs.length) { e.preventDefault(); captureImageFile(imgs, { hint: "粘贴", after: () => switchView("library") }); }
 });
 document.addEventListener("dragover", e => { e.preventDefault(); });
 document.addEventListener("drop", e => {
-  const fs = e.dataTransfer && e.dataTransfer.files;
-  if (!fs || !fs.length || !/^image\//.test(fs[0].type)) return;
+  const fs = Array.from((e.dataTransfer && e.dataTransfer.files) || []).filter(f => /^image\//.test(f.type));
+  if (!fs.length) return;
   e.preventDefault();
-  captureImageFile(fs[0], { hint: "拖入", after: () => switchView("library") });
+  captureImageFile(fs, { hint: "拖入", after: () => switchView("library") });
 });
 
 /* URL 参数自动收录（系统分享 / 快捷指令 / AHK 划词 / 大爆炸搜管家） */
