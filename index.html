@@ -222,7 +222,7 @@
           <b>🌐 本应用地址</b>：<code>https://jingzhibi82.github.io/flash-capsule/</code>（HTTPS，可安装 PWA）。<br />
           <b>📱 安卓</b>：浏览器打开本应用 → 菜单「添加到主屏幕/安装应用」。安装后系统分享菜单会出现「闪念胶囊」——任何 App 里选中内容点「分享」即可直接收录。<br />
           <b>📱 iPhone</b>：iOS 不支持网页分享入口（系统限制），用「快捷指令」替代：快捷指令 → 新建 → 接收「共享表单」中的文本 → 动作「打开 URL」，URL 填 <code>https://jingzhibi82.github.io/flash-capsule/?text=</code>（后接快捷指令的文本变量）。之后分享面板一键收录。<br />
-          <b>💻 Windows</b>：使用「闪念胶囊.ahk」桌面壳（需安装 AutoHotkey v2，脚本放入启动文件夹开机自启）。<b>Alt+Q</b> 唤出胶囊窗口；选中任意文字按 <b>Alt+C</b>，自动收进胶囊——即桌面划词。<br />
+          <b>💻 Windows</b>：使用「闪念胶囊.ahk」桌面壳（需安装 AutoHotkey v2；<code>bang.html</code> 与 <code>pia-dict.js</code> 跟脚本放同一文件夹；脚本放入启动文件夹可开机自启）。<b>Alt+Q</b> 唤出胶囊窗口；选中任意文字按 <b>Alt+C</b>，自动收进胶囊——即桌面划词；按 <b>Alt+B</b> 则是「大爆炸」：文字炸成词块浮窗，点词即复制、Shift+点选一段、可一键「存入胶囊」或「搜管家」，浮窗内再按 Alt+B 关闭。改过脚本记得右键托盘图标 → Reload。<br />
           <b>🎙 语音</b>：胶囊页点麦克风直接说话，边说边转文字（Chrome / Edge / 安卓支持最佳）。<br />
           <b>🔁 同步</b>：各端连接同一个 Gist（或 WebDAV），换设备时点一次「拉取合并」即可接续。
         </div>
@@ -243,6 +243,7 @@
 </div>
 
 <div id="toast" class="toast hidden"></div>
+<script src="pia-dict.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
