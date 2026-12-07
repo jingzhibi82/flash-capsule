@@ -25,6 +25,51 @@ let settings = Object.assign(
 const saveAll = () => { DB.save("notes", notes); DB.save("reports", reports); DB.save("qa", qaHistory); DB.save("settings", settings); scheduleAutoPush(); };
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 
+/* ---------- 多套模型配置 ---------- */
+if (!Array.isArray(settings.models)) settings.models = [];
+function guessModelName(base, model) {
+  const b = (base || "").toLowerCase();
+  const tag =
+    b.includes("deepseek") ? "DeepSeek" :
+    (b.includes("bigmodel") || b.includes("zhipu")) ? "智谱" :
+    b.includes("moonshot") ? "Kimi" :
+    b.includes("openai") ? "OpenAI" :
+    (b.includes("dashscope") || b.includes("aliyun")) ? "通义" :
+    (b.includes("volces") || b.includes("volcengine")) ? "豆包" :
+    b.includes("baichuan") ? "百川" : "";
+  return (tag ? tag + " · " : "") + (model || "未命名模型");
+}
+// 迁移：老版本的单套 base/key/model → 第一条配置，并设为当前
+if (!settings.models.length && settings.base && settings.model) {
+  const m = {
+    id: "m_" + uid(),
+    name: guessModelName(settings.base, settings.model),
+    base: settings.base, key: settings.key || "", model: settings.model,
+  };
+  settings.models.push(m);
+  settings.activeModelId = m.id;
+  DB.save("settings", settings);
+}
+const activeModel = () => settings.models.find(m => m.id === settings.activeModelId) || null;
+
+function applyModel(id) {
+  const m = settings.models.find(x => x.id === id);
+  if (!m) return;
+  settings.activeModelId = m.id;
+  // 投影：全局仍以 settings.base/key/model 为准，调用处无需改动
+  settings.base = m.base; settings.key = m.key; settings.model = m.model;
+  saveAll(); updateCfgStatus(); renderModelUI();
+}
+
+function renderModelUI() {
+  const sel = document.getElementById("cfgActive");
+  if (!sel) return;
+  sel.innerHTML = settings.models.length
+    ? settings.models.map(m => `<option value="${m.id}">${esc(m.name || m.model)}</option>`).join("")
+    : `<option value="">（还没有保存的模型）</option>`;
+  if (settings.activeModelId) sel.value = settings.activeModelId;
+}
+
 const TYPE_LABEL = { idea: "💡 想法", material: "📄 资料", todo: "☑ 待办" };
 const CATEGORIES = ["工作", "学习", "研究", "生活", "灵感", "资料", "其他"];
 
@@ -568,17 +613,33 @@ window.deleteNote = function (id) {
 };
 
 /* ---------- 设置 ---------- */
+const PRESET_NAMES = Array.from(document.querySelectorAll(".preset")).map(p => p.dataset.name || p.textContent.trim());
 document.querySelectorAll(".preset").forEach(p => {
   p.addEventListener("click", () => {
-    document.getElementById("cfgBase").value = p.dataset.base;
+    const baseEl = document.getElementById("cfgBase");
+    const keyEl = document.getElementById("cfgKey");
+    const changedVendor = baseEl.value.trim() && baseEl.value.trim() !== p.dataset.base;
+    baseEl.value = p.dataset.base;
     document.getElementById("cfgModel").value = p.dataset.model;
+    const nameEl = document.getElementById("cfgName");
+    const now = nameEl.value.trim();
+    // 名称为空、或还是某个预设名（说明用户没自定义过）→ 跟着换；自定义过就不动
+    if (!now || PRESET_NAMES.includes(now)) nameEl.value = p.dataset.name || p.textContent.trim();
+    // 换了厂商 → 上一家的 Key 无效，清空并提醒，避免存成「新地址 + 旧Key」的坏配置
+    if (changedVendor && keyEl.value.trim()) {
+      keyEl.value = "";
+      document.getElementById("cfgStatus").textContent = "⚠️ 接口地址已换，请填这家自己的 Key";
+    }
   });
 });
 
 function renderSettings() {
-  document.getElementById("cfgBase").value = settings.base;
-  document.getElementById("cfgKey").value = settings.key;
-  document.getElementById("cfgModel").value = settings.model;
+  const cur = activeModel();
+  document.getElementById("cfgName").value = cur ? cur.name : "";
+  document.getElementById("cfgBase").value = cur ? cur.base : settings.base;
+  document.getElementById("cfgKey").value = cur ? cur.key : settings.key;
+  document.getElementById("cfgModel").value = cur ? cur.model : settings.model;
+  renderModelUI();
   const s = settings.sync;
   document.getElementById("syncProvider").value = s.provider;
   document.getElementById("syncToken").value = s.token;
@@ -592,7 +653,10 @@ function renderSettings() {
 }
 function updateCfgStatus() {
   const el = document.getElementById("cfgStatus");
-  el.textContent = llmReady() ? "● 已接入大模型：" + settings.model : "○ 未接入大模型 —— 使用内置规则引擎（分类/关键词/关联/检索可用）";
+  const cur = activeModel();
+  el.textContent = llmReady()
+    ? "● 正在使用：" + (cur ? cur.name : settings.model)
+    : "○ 未接入大模型 —— 使用内置规则引擎（分类/关键词/关联/检索可用）";
   const s = document.getElementById("dataStats");
   if (s) s.textContent = `记录 ${notes.length} 条 · 总结 ${reports.length} 份 · 问答 ${qaHistory.length} 条`;
   const sy = document.getElementById("syncStatus");
@@ -600,12 +664,58 @@ function updateCfgStatus() {
     ? (settings.sync.provider === "gist" ? "● Gist 同步已连接：" + settings.sync.gistId : "● WebDAV 同步已配置：" + settings.sync.davUrl)
     : "○ 未连接同步空间 —— 电脑与手机各自独立存储";
 }
+const cfgVal = id => (document.getElementById(id).value || "").trim();
+
+document.getElementById("cfgActive").addEventListener("change", e => {
+  if (!e.target.value) return;
+  applyModel(e.target.value);
+  const cur = activeModel();
+  document.getElementById("cfgName").value = cur ? cur.name : "";
+  document.getElementById("cfgBase").value = cur ? cur.base : "";
+  document.getElementById("cfgKey").value = cur ? cur.key : "";
+  document.getElementById("cfgModel").value = cur ? cur.model : "";
+  toast("已切到：" + (cur ? cur.name : ""));
+});
+
 document.getElementById("btnSaveCfg").addEventListener("click", () => {
-  settings.base = document.getElementById("cfgBase").value.trim();
-  settings.key = document.getElementById("cfgKey").value.trim();
-  settings.model = document.getElementById("cfgModel").value.trim();
-  saveAll(); updateCfgStatus();
-  toast(llmReady() ? "已接入大模型" : "已保存（未填全则继续用规则引擎）");
+  const base = cfgVal("cfgBase"), key = cfgVal("cfgKey"), model = cfgVal("cfgModel");
+  if (!base || !model) { toast("至少填接口地址和模型名称"); return; }
+  const name = cfgVal("cfgName") || guessModelName(base, model);
+  const dup = settings.models.find(m => m.base === base && m.model === model && m.key === key);
+  if (dup) { applyModel(dup.id); toast("这套配置已存在，已切换过去：" + dup.name); return; }
+  const m = { id: "m_" + uid(), name, base, key, model };
+  settings.models.push(m);
+  settings.activeModelId = m.id;
+  settings.base = base; settings.key = key; settings.model = model;
+  saveAll(); updateCfgStatus(); renderModelUI();
+  document.getElementById("cfgName").value = name;
+  toast("已保存并切换：" + name);
+});
+
+document.getElementById("btnUpdateCfg").addEventListener("click", () => {
+  const cur = activeModel();
+  if (!cur) { toast("还没有保存过的配置，点左边「保存为新模型」"); return; }
+  cur.base = cfgVal("cfgBase"); cur.key = cfgVal("cfgKey"); cur.model = cfgVal("cfgModel");
+  cur.name = cfgVal("cfgName") || guessModelName(cur.base, cur.model);
+  applyModel(cur.id);
+  toast("已更新：" + cur.name);
+});
+
+document.getElementById("btnDelModel").addEventListener("click", () => {
+  const cur = activeModel();
+  if (!cur) { toast("当前没有可删除的配置"); return; }
+  if (!confirm("删除配置「" + cur.name + "」？已记录的内容不受影响。")) return;
+  settings.models = settings.models.filter(m => m.id !== cur.id);
+  if (settings.models.length) {
+    applyModel(settings.models[0].id);
+    renderSettings();
+    toast("已删除，已切到：" + activeModel().name);
+  } else {
+    settings.activeModelId = "";
+    settings.base = ""; settings.key = ""; settings.model = "";
+    saveAll(); updateCfgStatus(); renderModelUI(); renderSettings();
+    toast("已删除，回到规则引擎模式");
+  }
 });
 document.getElementById("btnTestCfg").addEventListener("click", async () => {
   const el = document.getElementById("cfgStatus");
