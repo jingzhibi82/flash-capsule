@@ -975,6 +975,7 @@ function updateCfgStatus() {
   if (sy) sy.textContent = syncReady()
     ? (settings.sync.provider === "gist" ? "● Gist 同步已连接：" + settings.sync.gistId : "● WebDAV 同步已配置：" + settings.sync.davUrl)
     : "○ 未连接同步空间 —— 电脑与手机各自独立存储";
+  renderTokenExpiry();
 }
 const cfgVal = id => (document.getElementById(id).value || "").trim();
 
@@ -1296,6 +1297,33 @@ function syncReady() {
   if (s.provider === "dav") return !!(s.davUrl && s.davUser);
   return false;
 }
+
+/* Token 到期被动提示：GitHub 到期头不在 CORS 白名单，浏览器读不到，
+   故按「保存 Token 的日期 + 90 天」推算，仅在本机显示，不进同步包。 */
+function renderTokenExpiry() {
+  const el = document.getElementById("tokenExpiry");
+  if (!el) return;
+  el.classList.remove("warn");
+  const s = settings.sync || {};
+  if (s.provider !== "gist" || !s.token) { el.textContent = ""; return; }
+  if (!s.tokenSavedAt) {
+    el.textContent = "· Token 到期提示：点一次「保存同步设置」后，这里会显示推算的到期日";
+    return;
+  }
+  const expiry = s.tokenSavedAt + 90 * 86400000;
+  const days = Math.ceil((expiry - Date.now()) / 86400000);
+  const d = new Date(expiry);
+  const dateStr = d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+  if (days <= 0) {
+    el.classList.add("warn");
+    el.textContent = "· Token 可能已过期（推算到期 " + dateStr + "）——若同步失败，去 GitHub 重新生成并替换 Token";
+  } else if (days <= 14) {
+    el.classList.add("warn");
+    el.textContent = "· Token 推算 " + dateStr + " 到期（剩 " + days + " 天）——留意 GitHub 邮件，及时续期";
+  } else {
+    el.textContent = "· Token 推算到期 " + dateStr + "（剩 " + days + " 天，按保存日+90天估算，准确日期以 GitHub 邮件为准）";
+  }
+}
 function syncPayload() { return JSON.stringify({ notes, reports, qa: qaHistory, exportedAt: Date.now() }); }
 
 async function syncPush(silent = false) {
@@ -1413,8 +1441,10 @@ function toggleSyncFields() {
 document.getElementById("syncProvider").addEventListener("change", toggleSyncFields);
 document.getElementById("btnSyncSave").addEventListener("click", () => {
   const s = settings.sync;
+  const prevToken = s.token;
   s.provider = document.getElementById("syncProvider").value;
   s.token = document.getElementById("syncToken").value.trim();
+  if (s.token && s.token !== prevToken) s.tokenSavedAt = Date.now();
   s.gistId = document.getElementById("syncGistId").value.trim();
   s.davUrl = document.getElementById("davUrl").value.trim();
   s.davUser = document.getElementById("davUser").value.trim();
@@ -1432,6 +1462,7 @@ document.getElementById("btnGistCreate").addEventListener("click", async () => {
     const id = await createGist(token);
     document.getElementById("syncGistId").value = id;
     settings.sync.token = token; settings.sync.gistId = id; settings.sync.provider = "gist";
+    settings.sync.tokenSavedAt = Date.now();
     saveAll(); updateCfgStatus();
     toast("同步空间已创建，ID 已填入——其他设备填同一个 ID 即可接续");
   } catch (e) { toast(e.message); }
