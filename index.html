@@ -43,6 +43,8 @@
         <textarea id="quickText" placeholder="想到什么，丢进来……"></textarea>
         <div class="capsule-foot">
           <button id="btnVoice" class="icon-btn2" title="语音输入">🎙</button>
+          <button id="btnQuickImg" class="icon-btn2" title="拍照 / 选图入库">📷</button>
+          <input id="imgInputQuick" type="file" accept="image/*" class="hidden" />
           <span id="voiceStatus" class="voice-status"></span>
           <button id="btnQuickSave" class="btn primary">收进胶囊</button>
         </div>
@@ -63,6 +65,8 @@
         <textarea id="composeText" placeholder="想到什么写什么……&#10;例：记得周五前把《华夏意匠》第九章的批注整理完"></textarea>
         <div class="compose-foot">
           <input id="composeTags" placeholder="自选标签（可留空，如：青岛、论文）" />
+          <button id="btnComposeImg" class="btn" title="拍照 / 选图入库">📷 图片</button>
+          <input id="imgInputCompose" type="file" accept="image/*" class="hidden" />
           <button id="btnSave" class="btn primary">保存并自动处理</button>
         </div>
       </div>
@@ -154,12 +158,19 @@
           <button class="preset" data-name="Kimi" data-base="https://api.moonshot.cn/v1" data-model="moonshot-v1-8k">Kimi</button>
           <button class="preset" data-name="OpenAI" data-base="https://api.openai.com/v1" data-model="gpt-4o-mini">OpenAI</button>
         </div>
+        <label style="margin-top:10px"><input type="checkbox" id="cfgVision" /> 此模型支持看图（视觉）—— 图片入库时用它识别图中文字与画面</label>
         <div class="btn-row">
           <button id="btnSaveCfg" class="btn primary">保存为新模型</button>
           <button id="btnUpdateCfg" class="btn">更新当前这套</button>
           <button id="btnTestCfg" class="btn">测试连通</button>
         </div>
         <div id="cfgStatus" class="cfg-status"></div>
+      </div>
+      <div class="settings-card">
+        <h2>📷 图片识别（拍照入库）</h2>
+        <p class="settings-hint">随手拍、随手贴：胶囊页和快速记录页都有 📷 入口，电脑上还能直接 <b>Ctrl+V 粘贴截图</b>、把图片<b>拖进页面</b>。原图存在本机浏览器数据库，随记录同步到其他设备的只有一张小缩略图。配了「支持看图」的模型后，图片入库时自动识别图中文字（OCR）、画面描述、关键词与分类，文字进入检索池；没配时先存档标「待识别」，随时补跑，不丢图。</p>
+        <div id="imgStats" class="cfg-status"></div>
+        <div class="btn-row"><button id="btnRerunVision" class="btn">✦ 补跑全部待识别图片</button></div>
       </div>
       <div class="settings-card">
         <h2>云同步（打通电脑与手机）</h2>
