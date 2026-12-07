@@ -242,3 +242,7 @@ body.quick-mode .view { max-width: 520px; }
 .guide b { color: var(--ink); }
 #syncProvider { max-width: 260px; }
 #syncAuto { margin-right: 6px; }
+
+/* ---- C：图片入库 ---- */
+.note-thumb { display: block; width: 100%; max-height: 180px; object-fit: cover; object-position: center; border-radius: 8px; margin: 8px 0 4px; border: 1px solid #e8e4da; }
+.note-thumb-lg { max-width: 100%; max-height: 420px; border-radius: 8px; border: 1px solid #e8e4da; cursor: zoom-in; display: block; }
